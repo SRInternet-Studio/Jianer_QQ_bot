@@ -26,9 +26,9 @@ copyright and license terms apply to upstream-derived portions of this
 directory.  Jianer-specific integration and adapter changes do not remove or
 replace those terms.  When distributing a modified or network-served copy,
 review the AGPL source and corresponding-source requirements before release.
-The repository-level Apache-2.0 license applies to other Jianer files only
-where their own notices permit it; it is not a blanket replacement for the
-AGPL terms in this directory.
+The repository-level AGPL-3.0 license (`LICENSE` at repository root) is
+aligned with the AGPL-3.0 terms in this directory; upstream copyright and
+attribution notices in this directory must still be preserved.
 Because the current snapshot does not carry file-by-file provenance headers,
 the conservative distribution rule is to treat this directory as covered by
 the retained AGPL-3.0 notice unless a separate, documented grant says

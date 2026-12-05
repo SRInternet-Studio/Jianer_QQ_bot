@@ -30,10 +30,10 @@ plugins/
 
 插件通过 `bot.plugin_state` 获取项目侧上下文：
 
-- `current_stage()`：当前派发阶段，例如 `always` 或 `command`。
-- `current_order()`：命令阶段解析出的命令内容，不包含机器人触发前缀。
 - `get_runtime()`：项目运行时状态字典。
-- `websocket_url()`：当前配置连接对应的 websocket 地址。
+- `get_config()`：当前加载的宿主配置对象。
+- `get_logger()`：宿主日志器实例。
+- `get_plugin_module(plugin_id)`：获取已加载插件的模块对象。
 
 常见 `runtime` 字段：
 

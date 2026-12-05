@@ -1,28 +1,25 @@
 # MaimaiDX for JianerCore
 
-这是 `nonebot-plugin-maimaidx` 的 JianerCore 全量移植，基线为
-`v3.1.4` / `7867b359d90f0ada0ddb4410d714c17bd7205387`。上游 MIT
-许可证保存在 `LICENSE.upstream`，绘图中的原作者署名不得移除。
+[`nonebot-plugin-maimaidx`](https://github.com/Yuri-YuzuChaN/nonebot-plugin-maimaidx) 的 JianerCore 移植版，基于上游 `v3.1.4`（`7867b359d90f0ada0ddb4410d714c17bd7205387`）。上游 MIT 许可证保存在 [`LICENSE.upstream`](LICENSE.upstream)，生成图片中的原作者署名不得移除。
 
 ## 运行要求
 
-- Python 3.11/3.12 与项目 `requirements.txt` 中的依赖。
-- OneBot 11 或 Milky 协议，支持当前项目使用的群聊和私聊消息。
-- Playwright Chromium。首次启动会按配置在后台自动安装；Linux 若缺少系统库，
-  仍需管理员执行 `python -m playwright install --with-deps chromium`。
+- Python 3.11 / 3.12，依赖已包含在根目录的 `pyproject.toml` 和 `uv.lock` 中（通过 `uv sync --frozen --no-dev` 安装）。
+- OneBot 11 或 Milky 协议（支持群聊与私聊）。
+- Playwright Chromium：首次启动默认会在后台自动安装；Linux 若缺少系统依赖，需手动运行：
+  ```bash
+  uv run python -m playwright install --with-deps chromium
+  ```
 
 ## 静态资源
 
-默认自动下载并合并 `Resource CN1.55.7z` 和
-`Resource CN1.56 UPDATE.7z`。安装位置由 `MAIMAIDX_PATH` 指定，默认为
-`data/maimaidx/static`。下载期间文字查询可用，图片功能会提示资源准备中。
+默认会自动下载并合并 `Resource CN1.55.7z` 和 `Resource CN1.56 UPDATE.7z`，解压到 `MAIMAIDX_PATH`（默认 `data/maimaidx/static`）。下载期间文字查询可正常使用，出图功能会提示资源准备中。
 
-也可用 `MAIMAIDX_RESOURCE_ARCHIVE` 指向本地 7z 离线包，或用
-`MAIMAIDX_RESOURCE_URL` / `MAIMAIDX_RESOURCE_UPDATE_URL` 覆盖下载地址。
+如需离线部署或自定义源，可在 `.env` 中配置 `MAIMAIDX_RESOURCE_ARCHIVE`（本地 7z 路径）或 `MAIMAIDX_RESOURCE_URL` / `MAIMAIDX_RESOURCE_UPDATE_URL`。
 
-## 配置
+## 配置项
 
-配置从仓库根目录 `.env` 读取：
+在仓库根目录 `.env` 中配置（完整注释见 [`.env.example`](../../.env.example)）：
 
 ```dotenv
 MAIMAIDX_PATH=data/maimaidx/static
@@ -47,27 +44,24 @@ REDIRECT_URI=urn:ietf:wg:oauth:2.0:oob
 LXNS_BIND_PRIVATE_ONLY=true
 ```
 
-水鱼绑定使用设备授权和确认码流程，BOT 不保存用户令牌。落雪绑定支持 OAuth
-授权码或完整回调链接；令牌保存在 `MAIMAIDX_STATE_PATH`，Windows 下使用
-DPAPI，Linux 下收紧文件权限。
+- **水鱼查分器**：使用设备授权 + 确认码流程，Bot 不持久化用户令牌。
+- **落雪查分器**：支持 OAuth 授权码或完整回调链接；令牌存放在 `MAIMAIDX_STATE_PATH`（Windows 下经 DPAPI 加密，Linux 下限制文件权限）。
 
-## 功能入口
+## 常用功能
 
-- 成绩：`b50`、`ap50`、`info` / `minfo`、`ginfo`、`分数线`、排名。
-- 授权：`lxbind`、`dfbind`、`数据源`、`主题`。
-- 曲目：查歌、`id`、今日舞萌、随机曲目和推分建议。
-- 别名：查询、添加、申请、投票和 SSE 推送开关。
-- 猜歌：猜歌、猜曲绘、重置及群开关。
-- 表格：定数表、完成表、进度表、等级进度和分数列表。
-- 管理：更新曲目数据、定数表和完成表。
+- **成绩**：`b50`、`ap50`、`info` / `minfo`、`ginfo`、`分数线`、排名
+- **绑定与设置**：`lxbind`、`dfbind`、`数据源`、`主题`
+- **曲目**：查歌、`id`、今日舞萌、随机曲目、推分建议
+- **别名**：查询、添加、申请、投票、SSE 推送开关
+- **猜歌**：猜歌、猜曲绘、重置及群开关
+- **表格**：定数表、完成表、进度表、等级进度、分数列表
+- **管理**：更新曲目数据、定数表、完成表
 
-群聊中 `@机器人` 的消息交给 JianerAI 处理，本插件不再响应；`b50 @成员`
-这类指向其他群成员的查询不受影响。
+> 群聊中 `@机器人` 的消息由 JianerAI 接管，本插件不响应；但 `b50 @群友` 这类查询他人的指令不受影响。
 
-## JianerAI Tools
+## JianerAI 工具集成
 
-JianerAI 是可选插件：检测到 `jianerbot-plugin-jianer-ai` 时，加载与热重载会
-注册以下工具；未启用时舞萌DX 的命令功能不受影响。
+JianerAI 为可选依赖。检测到 `jianerbot-plugin-jianer-ai` 时会自动注册以下只读工具（未启用 JianerAI 时普通命令不受影响）：
 
 - `maimaidx_b50`
 - `maimaidx_song_search`
@@ -75,15 +69,10 @@ JianerAI 是可选插件：检测到 `jianerbot-plugin-jianer-ai` 时，加载�
 - `maimaidx_player_song_score`
 - `maimaidx_rating_ranking`
 
-图片工具只在适配器声明 `SEND_IMAGE` 能力且协议为 OneBot/Milky 时提供。他人
-B50 查询只使用水鱼公开视图，不会读取或返回目标用户的落雪 OAuth 凭据。
+出图工具仅在 OneBot / Milky 且适配器支持 `SEND_IMAGE` 时提供；查询他人 B50 仅走水鱼公开接口，不会读取目标用户的落雪 OAuth 凭据。
 
-## 验证
+## 运行测试
 
 ```bash
-PYTHONPATH="$PWD" python -m pytest tests/test_maimaidx_*.py -q
-PYTHONPATH="$PWD" python -m pytest tests/ -q
+uv run pytest tests/test_maimaidx_*.py -q
 ```
-
-自动化替身只验证命令、状态机、适配层和安全契约；真实查分器、OAuth 与平台
-消息仍需部署环境验收。

@@ -1,274 +1,102 @@
-# Jianer Memory
+# Jianer Memory (`plugins/JianerAI/memorix`)
 
-**长期记忆与认知增强子系统** (v2.0.0)
+JianerAI 的长期记忆内核，基于 SQLite（元数据、证据、Episode、FTS5/BM25）、FAISS（向量索引）和图谱关系实现双路召回，默认数据目录为 `data/jianer_ai_memorix/`。
 
-> JianerAI 的可持久记忆与检索运行时。
+本目录代码改编自开源项目 [A_Memorix](https://github.com/A-Dawn/A_memorix)（AGPL-3.0），同时保留了部分面向旧安装与 MaiBot 数据迁移的兼容键名（如 `a_memorix`）。来源与许可说明见 [`NOTICE.md`](NOTICE.md) 和 [`LICENSE`](LICENSE)。
 
-Jianer Memory 是 JianerAI 的长期记忆子系统，包含与 MaiBot 数据和接口兼容的可选迁移路径。
-它把文本、关系、Episode、人物画像和检索调优统一在一套运行时里，适合长期运行的 Agent 记忆场景。
+## 相关文档
 
-## 快速导航
-
+- [集成边界说明](JIANER_INTEGRATION.md)
 - [快速入门](QUICK_START.md)
 - [配置参数详解](CONFIG_REFERENCE.md)
-- [导入指南与最佳实践](IMPORT_GUIDE.md)
-- [可分享记忆包格式](docs/memory_bundle_format.md)
+- [导入指南](IMPORT_GUIDE.md)
+- [记忆包格式](docs/memory_bundle_format.md)
 - [修改约定](MODIFICATION_POLICY.md)
 - [更新日志](CHANGELOG.md)
 
-## 2.0.0 版本定位
+## 在 Jianer 中的使用方式
 
-`v2.0.0` 是一次架构收敛版本，当前分支以 **SDK Tool 接口** 为主：
+在简儿主项目中，不需要单独安装 `requirements.txt`，直接用根目录的 `uv` 环境即可：
 
-- 旧 `components/commands/*`、`components/tools/*` 与 `server.py` 已移除。
-- 统一入口为宿主侧 host service + [`core/runtime/sdk_memory_kernel.py`](core/runtime/sdk_memory_kernel.py)。
-- 元数据 schema 为 `v26`，支持外部引用、知识包安装登记、图片记忆、空摘要触发进度与运维操作记录。
+```bash
+uv sync --frozen --no-dev
+```
 
-如果你还在使用旧版 slash 命令（如 `/query`、`/memory`、`/visualize`），需要按本文的 Tool 接口迁移。
+### 1. 配置 Embedding
 
-## 核心能力
+复制 `aiconfig/embedding.json.example` 为 `aiconfig/embedding.json` 并填入 OpenAI 兼容或 Gemini Embedding 接口信息。默认开启 `memory_backend: "long_memory"` 时，Embedding 必须可用，连接失败会直接报错。
 
-- 双路检索：向量 + 图谱关系联合召回，支持 `search/time/hybrid/episode/aggregate`。
-- 写入与去重：`external_id` 幂等、段落/关系联合写入、Episode pending 队列处理。
-- Episode 能力：按 source 重建、状态查询、批处理 pending。
-- 人物画像：自动快照 + 手动 override。
-- 管理能力：图谱、来源、Episode、画像、导入、可分享记忆包、调优、V5 运维、删除恢复全套管理工具。
+### 2. 主配置项（`config.json -> others`）
 
-## Tool 接口 (v2.0.0)
+```json
+{
+  "memory_backend": "long_memory",
+  "memorix_data_dir": "data/jianer_ai_memorix",
+  "embedding_config_path": "aiconfig/embedding.json",
+  "jianer_ai_memory_console_enabled": false,
+  "jianer_ai_memory_console_host": "0.0.0.0",
+  "jianer_ai_memory_console_port": 8787
+}
+```
+
+### 3. 可选 Web 控制台
+
+将 `jianer_ai_memory_console_enabled` 改为 `true` 后，启动机器人会在控制台打印一次性的临时访问 Token（不会落盘，重启即失效），访问 `http://<host>:8787` 并输入 Token 即可查看内核状态、语义检索、图谱、画像、Episode、回收站和维护任务。
+
+控制台前端源码位于 `plugins/JianerAI/memorix_console/frontend/`（Vue 3），构建产物输出到 `plugins/JianerAI/memorix_console/static/`。
+
+## 内核能力与 SDK 接口
+
+主入口为 `host_service.py` 与 `core/runtime/sdk_memory_kernel.py`（当前元数据 schema 为 `v26`）。
 
 ### 基础工具
 
 | Tool | 说明 | 关键参数 |
 | --- | --- | --- |
-| `search_memory` | 检索长期记忆 | `query` `mode` `limit` `chat_id` `person_id` `time_start` `time_end` |
-| `ingest_summary` | 写入聊天摘要 | `external_id` `chat_id` `text` |
-| `ingest_text` | 写入普通文本记忆 | `external_id` `source_type` `text` |
-| `get_person_profile` | 获取人物画像 | `person_id` `chat_id` `limit` |
-| `maintain_memory` | 维护关系状态 | `action=reinforce/protect/restore/freeze/recycle_bin` |
-| `memory_stats` | 获取统计信息 | 无 |
+| `search_memory` | 双路检索（仅支持 `search` / `time` / `hybrid` / `episode` / `aggregate`） | `query`、`mode`、`limit`、`chat_id`、`person_id`、`time_start`、`time_end` |
+| `ingest_summary` | 写入聊天摘要 | `external_id`、`chat_id`、`text` |
+| `ingest_text` | 写入普通文本 | `external_id`、`source_type`、`text` |
+| `get_person_profile` | 获取人物画像 | `person_id`、`chat_id`、`limit` |
+| `maintain_memory` | 维护关系状态 | `action`（`reinforce`/`protect`/`restore`/`freeze`/`recycle_bin`） |
+| `memory_stats` | 查看统计信息 | 无 |
+
+> `search_memory` 已移除旧的 `semantic` 模式；`time` 和 `hybrid` 模式必须传 `time_start` 或 `time_end`，否则直接返回参数错误。
 
 ### 管理工具
 
-| Tool | 常用 action |
+| Tool | 常用 `action` |
 | --- | --- |
-| `memory_graph_admin` | `get_graph/create_node/delete_node/rename_node/create_edge/delete_edge/update_edge_weight` |
-| `memory_source_admin` | `list/delete/batch_delete` |
-| `memory_episode_admin` | `query/list/get/status/rebuild/process_sources` |
-| `memory_profile_admin` | `query/list/set_override/delete_override` |
-| `memory_runtime_admin` | `save/get_config/self_check/refresh_self_check/set_auto_save` |
-| `memory_import_admin` | `settings/get_guide/create_upload/create_paste/create_raw_scan/create_lpmm_openie/create_lpmm_convert/create_temporal_backfill/create_legacy_migration/list/get/chunks/cancel/retry_failed` |
-| `memory_tuning_admin` | `settings/get_profile/apply_profile/rollback_profile/export_profile/create_task/list_tasks/get_task/get_rounds/cancel/apply_best/get_report` |
-| `memory_v5_admin` | `status/recycle_bin/restore/reinforce/weaken/remember_forever/forget` |
-| `memory_delete_admin` | `preview/execute/restore/get_operation/list_operations/purge` |
+| `memory_graph_admin` | `get_graph`、`create_node`、`delete_node`、`rename_node`、`create_edge`、`delete_edge`、`update_edge_weight` |
+| `memory_source_admin` | `list`、`delete`、`batch_delete` |
+| `memory_episode_admin` | `query`、`list`、`get`、`status`、`rebuild`、`process_sources` |
+| `memory_profile_admin` | `query`、`list`、`set_override`、`delete_override` |
+| `memory_runtime_admin` | `save`、`get_config`、`self_check`、`refresh_self_check`、`set_auto_save` |
+| `memory_import_admin` | `settings`、`get_guide`、`create_upload`、`create_paste`、`create_raw_scan`、`create_lpmm_openie`、`create_lpmm_convert`、`create_temporal_backfill`、`create_legacy_migration`、`list`、`get`、`chunks`、`cancel`、`retry_failed` |
+| `memory_tuning_admin` | `settings`、`get_profile`、`apply_profile`、`rollback_profile`、`export_profile`、`create_task`、`list_tasks`、`get_task`、`get_rounds`、`cancel`、`apply_best`、`get_report` |
+| `memory_v5_admin` | `status`、`recycle_bin`、`restore`、`reinforce`、`weaken`、`remember_forever`、`forget` |
+| `memory_delete_admin` | `preview`、`execute`、`restore`、`get_operation`、`list_operations`、`purge` |
 
-### 检索模式语义（严格）
+## 常用维护脚本
 
-- `search_memory.mode` 仅支持：`search/time/hybrid/episode/aggregate`。
-- `semantic` 模式已移除，传入将返回参数错误。
-- `time/hybrid` 模式必须提供 `time_start` 或 `time_end`，否则返回错误，不再静默按“未命中”处理。
-
-### 删除返回语义（source 模式）
-
-- `requested_source_count`：请求删除的 source 数。
-- `matched_source_count`：实际命中的 source 数（存在活跃段落）。
-- `deleted_paragraph_count`：实际删除段落数。
-- `deleted_count`：与实际删除对象一致；在 `source` 模式下等于 `deleted_paragraph_count`。
-- `success`：基于实际命中与实际删除判定，未命中 source 时返回 `false`。
-
-## 调用示例
-
-```json
-{
-  "tool": "search_memory",
-  "arguments": {
-    "query": "项目复盘",
-    "mode": "aggregate",
-    "limit": 5,
-    "chat_id": "group:dev"
-  }
-}
-```
-
-```json
-{
-  "tool": "ingest_text",
-  "arguments": {
-    "external_id": "note:2026-03-18:001",
-    "source_type": "note",
-    "text": "今天完成了检索调优评审",
-    "chat_id": "group:dev",
-    "tags": ["worklog"]
-  }
-}
-```
-
-```json
-{
-  "tool": "maintain_memory",
-  "arguments": {
-    "action": "protect",
-    "target": "完成了 检索调优评审",
-    "hours": 72
-  }
-}
-```
-
-## 快速开始
-
-### 1. 安装依赖
-
-在 JianerAI 主程序使用的同一个 Python 环境中执行：
-
-```bash
-pip install -r plugins/JianerAI/memorix/requirements.txt --upgrade
-```
-
-如果当前目录已经是 `plugins/JianerAI/memorix`，也可以执行：
-
-```bash
-pip install -r requirements.txt --upgrade
-```
-
-### 2. 配置子系统
-
-在 `aiconfig/a_memorix.toml` 中启用 Jianer Memory：
-
-```toml
-[plugin]
-enabled = true
-```
-
-### 配置方式
-
-- 默认配置文件：`aiconfig/a_memorix.toml`
-- 运行目录主路径：`storage.data_dir`（当前模板默认 `data/jianer_ai_memorix`）
-- 长期记忆控制台：适合修改常用高频项，如 embedding、检索、Episode、人物画像、导入与调优开关。
-- 原始 TOML：适合复制整份配置、批量粘贴参数，或编辑未在可视化表单中展示的高级项。
-- 配置参考：请结合 [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md) 查看各键的运行时语义与默认值。
-
-### 3. 先做运行时自检
-
-```bash
-python plugins/JianerAI/memorix/scripts/runtime_self_check.py --json
-```
-
-### 4. 导入文本并验证统计
-
-```bash
-python plugins/JianerAI/memorix/scripts/process_knowledge.py
-```
-
-然后调用 `memory_stats` 或 `search_memory` 检查是否有数据。
-
-## Web 页面说明
-
-JianerAI 主程序 WebUI 目前已经把 Jianer Memory 作为源码内长期记忆模块接入。
-
-- 常用字段：通过长期记忆控制台可视化调整。
-- 长尾高级项：继续通过“源码模式 / 原始 TOML”编辑。
-
-仓库内保留了 Web 静态页面：
-
-- `web/index.html`（图谱与记忆管理）
-- `web/import.html`（导入中心）
-- `web/tuning.html`（检索调优）
-
-当前分支不再内置独立 `server.py`，页面路由与 API 暴露由宿主侧 React 页面和 `/api/webui/memory/*` 接口承接（并保留 `/api/*` 兼容路由）。
-
-### WebUI 验证脚本
-
-仓库内提供了一套可重复执行的 Electron 验证脚本，用来回归这条真实链路：
-
-- 登录页可访问
-- 长期记忆控制台可打开
-- 通过 WebUI 以 `json` 模式创建导入任务
-- 长期记忆图谱可刷新并产出截图
-- 插件配置页中不再把 Jianer Memory 当作插件展示
-
-执行方式：
-
-```bash
-bash scripts/verify_a_memorix_webui.sh
-```
-
-默认会把截图、任务明细和摘要结果写到 `tmp/ui-snapshots/a_memorix-electron/`。
-如果你已经手动启动了后端和 dashboard，可以加：
-
-```bash
-MAIBOT_UI_REUSE_SERVICES=1 bash scripts/verify_a_memorix_webui.sh
-```
-
-## 常用脚本
+脚本位于 `plugins/JianerAI/memorix/scripts/`，在仓库根目录用 `uv run python` 执行：
 
 | 脚本 | 用途 |
 | --- | --- |
-| `process_knowledge.py` | 批量导入原始文本（策略感知） |
-| `import_lpmm_json.py` | 导入 OpenIE JSON |
-| `convert_lpmm.py` | 转换 LPMM 数据 |
-| `migrate_chat_history.py` | 迁移 chat_history |
-| `migrate_legacy_memory.py` | 迁移 MaiBot 历史记忆 |
-| `migrate_person_memory_points.py` | 迁移 person memory points |
-| `backfill_temporal_metadata.py` | 回填时间元数据 |
-| `audit_vector_consistency.py` | 审计向量一致性 |
-| `backfill_relation_vectors.py` | 回填关系向量 |
-| `rebuild_episodes.py` | 按 source 重建 Episode |
-| `release_vnext_migrate.py` | 升级预检/迁移/校验 |
-| `runtime_self_check.py` | 真实 embedding 运行时自检 |
+| `migrate_jianer_memory.py` | 迁移旧版简儿动态表记忆数据库（建议先加 `--dry-run` 预检） |
+| `runtime_self_check.py` | 检查 Embedding 与存储运行时状态（支持 `--json`） |
+| `process_knowledge.py` | 批量导入原始文本 |
+| `import_lpmm_json.py` / `convert_lpmm.py` | 导入或转换 LPMM / OpenIE 数据 |
+| `migrate_chat_history.py` / `migrate_legacy_memory.py` / `migrate_person_memory_points.py` | 迁移旧版 / MaiBot 历史数据 |
+| `backfill_temporal_metadata.py` / `backfill_relation_vectors.py` | 回填时间元数据或关系向量 |
+| `audit_vector_consistency.py` | 检查向量与元数据一致性 |
+| `rebuild_episodes.py` | 按来源重建 Episode |
+| `release_vnext_migrate.py` | 升级预检与迁移校验 |
 
-## 配置重点
+## 常见问题
 
-完整配置见 [CONFIG_REFERENCE.md](CONFIG_REFERENCE.md)。
+- **环境中的 SQLite 不支持 FTS5**：可在对应配置中关闭稀疏检索（`[retrieval.sparse]` `enabled = false`）。
+- **向量维度不一致**：修改 Embedding 模型导致维度变化时，先运行 `uv run python plugins/JianerAI/memorix/scripts/runtime_self_check.py --json` 确认，再重建向量或恢复原维度配置。
 
-推荐使用方式：
+## 许可证
 
-- 常用配置：优先通过 WebUI 长期记忆控制台维护。
-- 高级配置：通过 `aiconfig/a_memorix.toml` 或 WebUI 的原始 TOML 模式维护。
-
-高频配置项：
-
-- `storage.data_dir`
-- `embedding.dimension`（唯一公开维度控制项，provider 差异由插件内部映射）
-- `embedding.quantization_type`（当前仅支持 `int8`）
-- `retrieval.*`
-- `retrieval.sparse.*`
-- `filter.retrieval.*`（仅检索结果后置过滤，不影响写入、摘要/Episode 生成或人物画像）
-- `episode.*`
-- `person_profile.*`
-- `memory.*`
-- `web.import.*`
-- `web.tuning.*`
-
-## Troubleshooting
-
-### SQLite 无 FTS5
-
-如果环境中的 SQLite 未启用 `FTS5`，可关闭稀疏检索：
-
-```toml
-[retrieval.sparse]
-enabled = false
-```
-
-### 向量维度不一致
-
-若日志提示当前 embedding 输出维度与既有向量库不一致，请先执行：
-
-```bash
-python plugins/JianerAI/memorix/scripts/runtime_self_check.py --json
-```
-
-必要时重建向量或调整 embedding 配置后再启动 Jianer Memory。
-
-## 许可证与来源
-
-本目录包含改编自 A_Memorix 的代码。上游来源、AGPL-3.0 条款、历史
-MaiBot 特定授权和商标无关联声明见 [`NOTICE.md`](NOTICE.md)。完整许可证原文
-保留在 [`LICENSE`](LICENSE)；分发或提供网络服务前请按 AGPL-3.0 检查对应源代码
-和通知义务。
-
-Jianer Memory 是 JianerAI 的独立集成。`a_memorix`、`A_memorix`、MaiBot
-迁移命令等名称只在配置、序列化数据和兼容输入中保留，不代表项目归属、赞助或
-商标授权。
-
-
-**集成维护**: JianerAI 项目维护者；上游作者和来源见 [`NOTICE.md`](NOTICE.md)。
+本目录遵循 **AGPL-3.0**（见 [`LICENSE`](LICENSE)），上游归属与兼容命名声明见 [`NOTICE.md`](NOTICE.md)。

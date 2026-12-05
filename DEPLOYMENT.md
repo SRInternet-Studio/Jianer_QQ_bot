@@ -30,13 +30,13 @@ flowchart LR
 | Milky | 推荐的 QQ 入口 | Jianer 主动连接协议端的 `ws://主机:端口/event`，操作走同地址 HTTP API | 支持 `auth` Bearer Token |
 | OneBot 11 | 可用 | 默认使用正向 WebSocket，由 Jianer 主动连接协议端 | 当前 FWS 路径不注入 `token`/`auth`，只应放在本机回环、可信内网或 VPN 内 |
 | 飞书 | 可用 | 推荐 `long_connection`，Jianer 主动连接飞书 | 无需开放公网回调端口 |
-| Kritor | 不建议选择 | — | 当前 JianerCore 0.92.5 的 `KritorConnection` 仍会抛出 `NotImplementedError` |
+| Kritor | 不建议选择 | — | 当前 JianerCore 0.93.0 的 `KritorConnection` 仍会抛出 `NotImplementedError` |
 
 ## 2. 环境要求
 
 ### 2.1 必需组件
 
-- Python 3.11 或 3.12。当前工作副本已用 Python 3.12.7 和 `jianer-bot` 0.92.5 验证；不建议首次部署直接使用尚未验证的 Python 3.13/3.14。
+- Python 3.11 或 3.12。当前工作副本已用 Python 3.12.7 和 `jianer-bot` 0.93.0 验证；不建议首次部署直接使用尚未验证的 Python 3.13/3.14。
 - Git。
 - 能访问所选协议端和所用外部 API 的网络。
 - 一个普通权限的专用系统账号。Linux 不要用 `root` 运行机器人。
@@ -270,7 +270,7 @@ Milky 当前使用明文 `ws://` 与 `http://`。不要把端口直接暴露到�
 
 协议端需要监听 `ws://127.0.0.1:5004`，Jianer 会主动连接它。
 
-当前 JianerCore 0.92.5 的 OneBot FWS 构造路径没有把 `token` 或 `auth` 传给 WebSocket 连接。因此：
+当前 JianerCore 0.93.0 的 OneBot FWS 构造路径没有把 `token` 或 `auth` 传给 WebSocket 连接。因此：
 
 - 首选同机 `127.0.0.1`；
 - 跨机器时使用可信内网、VPN 或隧道；
