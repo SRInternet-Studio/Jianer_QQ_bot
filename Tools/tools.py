@@ -110,22 +110,23 @@ def get_system_info():
             print(f"pynvml error: {e}")
 
     # GPU信息（是否有）
-    try:
-        if shutil.which("nvidia-smi"):
-            output = subprocess.check_output(
-                ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
-                encoding='utf-8',
-                stderr=subprocess.DEVNULL
-            )
-            gpu_usage = [float(x.strip()) / 100.0 for x in output.strip().split('\n') if x.strip()]
-            gpu_count = len(gpu_usage)
-        else:
+    if gpu_count == 0:
+        try:
+            if shutil.which("nvidia-smi"):
+                output = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                    encoding='utf-8',
+                    stderr=subprocess.DEVNULL
+                )
+                gpu_usage = [float(x.strip()) / 100.0 for x in output.strip().split('\n') if x.strip()]
+                gpu_count = len(gpu_usage)
+            else:
+                gpu_count = 0
+                gpu_usage = []
+        except Exception as e:
+            print(f"Error getting GPU info: {e}")
             gpu_count = 0
             gpu_usage = []
-    except Exception as e:
-        print(f"Error getting GPU info: {e}")
-        gpu_count = 0
-        gpu_usage = []
 
     return {
         "version_info": version_info,
@@ -151,6 +152,7 @@ def deal_image(i):
     # 循环压缩图像，直到达到指定大小
     while True:
         buffer.seek(0)
+        buffer.truncate(0)
         img.save(buffer, format='JPEG', quality=quality)
         if buffer.tell() < max_size or quality <= 10:  # 停止条件
             break

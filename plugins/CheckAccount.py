@@ -1,9 +1,6 @@
-import json
 import traceback
-import uuid
 from datetime import datetime
 
-import aiohttp
 from jianer import segments as Segments
 from jianer.plugins import PluginMetadata
 from jianer.plugins.builtin.alconna import Command, UniMessage
@@ -20,25 +17,20 @@ __plugin_meta__ = PluginMetadata(
 _command = f"{plugin_state.get_runtime().get('reminder', '')}开"
 
 
-async def get_user_info_from_ws(user_id):
-    async with aiohttp.ClientSession() as session:
-        async with session.ws_connect(plugin_state.websocket_url()) as ws:
-            request_id = str(uuid.uuid4())
-            payload = {
-                "action": "get_stranger_info",
-                "params": {"user_id": user_id, "no_cache": True},
-                "echo": request_id,
-            }
-            await ws.send_str(json.dumps(payload))
-
-            async for msg in ws:
-                if msg.type == aiohttp.WSMsgType.TEXT:
-                    response_data = json.loads(msg.data)
-                    if response_data.get("echo") == request_id:
-                        return response_data.get("data")
-                elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                    break
+def _extract_raw_dict(data) -> dict | None:
+    if data is None:
+        return None
+    raw = getattr(data, "raw", None)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(data, dict):
+        return data
     return None
+
+
+async def _fetch_user_info(user_id: int, actions) -> dict | None:
+    result = await actions.get_stranger_info(user_id)
+    return _extract_raw_dict(getattr(result, "data", None))
 
 
 @Command(_command).handle()
@@ -82,10 +74,10 @@ async def check_account(
         openme = True
 
     try:
-        user_info = await get_user_info_from_ws(uid)
+        user_info = await _fetch_user_info(uid, actions)
         print(f"Debug: user_info type: {type(user_info)}, content: {user_info}")
     except Exception as e:
-        print(f"get_user {uid} failed via websocket: {e}")
+        print(f"get_user {uid} failed via actions: {e}")
         r = f'''{bot_name} {bot_name_en} - {one_slogan}
 ————————————————————
 失败: 获取用户信息时出错: {e}'''
@@ -99,9 +91,13 @@ async def check_account(
         print(f"get_user {uid} failed: no user_info returned")
         await UniMessage.send(UniMessage.text(r))
     elif isinstance(user_info, dict) and user_info.get("user_id"):
-        framework = await actions.get_version_info()
-        framework = framework.data.raw
-        if "NapCat" in framework.get("app_name"):
+        framework: dict = {}
+        try:
+            ver = await actions.get_version_info()
+            framework = _extract_raw_dict(getattr(ver, "data", None)) or {}
+        except Exception:
+            framework = {}
+        if "NapCat" in str(framework.get("app_name") or ""):
             avatar, r = parser_user_info_napcat(user_info, admins, supers, root_users)
         else:
             avatar, r = parse_user_info(user_info, admins, supers, root_users)

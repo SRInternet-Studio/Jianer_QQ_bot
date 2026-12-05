@@ -92,15 +92,20 @@ async def _delete_admin(event, actions, order: str) -> None:
     roots = {str(item) for item in _runtime().get("root_users", [])}
     supers, manages = auth_store.read_user_groups()
     if target in roots:
+        op_nick = await support.nickname(
+            event.user_id,
+            actions,
+            getattr(event, "sender", None),
+        )
         await _send(
             event,
             actions,
             _banner() + "失败：指定的用户是 ROOT_User 且组 ROOT_User 为只读。",
         )
-        await _send_root(
-            event,
-            actions,
-            "用户 {nick} 在 {time_str} 尝试夺取您的 ROOT_User 权限，已被阻止",
+        await support.send_root_text(
+            f"用户 {op_nick} 在 {getattr(event, 'time_str', '')} "
+            "尝试夺取您的 ROOT_User 权限，已被阻止",
+            actions=actions,
         )
         return
     removed_s = target in supers
@@ -127,11 +132,6 @@ async def _delete_admin(event, actions, order: str) -> None:
             _banner()
             + f"成功: {nick} 现在是一个普通用户了。\n"
             f"现在发送 {_REMINDER}帮助 了解你拥有的权限。",
-        )
-        await _send_root(
-            event,
-            actions,
-            f"用户 {{nick}} 在 {{time_str}} 删除了用户 {nick} 的管理员权限",
         )
     else:
         await _send(event, actions, _banner() + "失败：设置文件不可写。")
@@ -380,8 +380,15 @@ async def _recall(event, actions) -> None:
         return
     try:
         await actions.del_message(segments[0].id)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger = plugin_state.get_logger()
+        if logger is not None:
+            logger.warning(f"撤回消息失败 (id={segments[0].id}): {exc}")
+        await _send(
+            event,
+            actions,
+            _banner() + "撤回消息失败，可能权限不足或消息已超时。",
+        )
 
 
 async def _title_other(event, actions, order: str) -> None:

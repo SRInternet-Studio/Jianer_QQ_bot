@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
+import socket
 import time
 from collections.abc import Mapping
 from html.parser import HTMLParser
@@ -152,6 +154,109 @@ def _reverse_image_search(
     }
 
 
+def _validate_public_image_url(url: str) -> str:
+    cleaned = _clean_url(url)
+    if not cleaned:
+        raise ToolExecutionError(
+            "reverse_image_search_bad_image",
+            "图片 URL 无效，仅支持公网 http/https 链接。",
+        )
+    parsed = urlsplit(cleaned)
+    hostname = (parsed.hostname or "").strip().rstrip(".").casefold()
+    if (
+        not hostname
+        or hostname in {"localhost", "localhost.localdomain"}
+        or hostname.endswith((".local", ".internal"))
+    ):
+        raise ToolExecutionError(
+            "reverse_image_search_bad_image",
+            "不允许访问本地或内网图片 URL。",
+        )
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if not ip.is_global:
+            raise ToolExecutionError(
+                "reverse_image_search_bad_image",
+                "不允许访问非公网 IP 图片 URL。",
+            )
+        return cleaned
+    try:
+        infos = socket.getaddrinfo(
+            hostname,
+            parsed.port or (443 if parsed.scheme.casefold() == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    except OSError:
+        # Leave unresolvable hostnames to the HTTP client (supports mocked tests).
+        return cleaned
+    for info in infos:
+        try:
+            resolved = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if not resolved.is_global:
+            raise ToolExecutionError(
+                "reverse_image_search_bad_image",
+                "不允许访问解析到内网或保留地址的图片 URL。",
+            )
+    return cleaned
+
+
+def _download_public_image(client: httpx.Client, image_url: str) -> tuple[bytes, str]:
+    current_url = _validate_public_image_url(image_url)
+    for _ in range(4):
+        current_url = _validate_public_image_url(current_url)
+        if hasattr(client, "stream"):
+            with client.stream(
+                "GET",
+                current_url,
+                follow_redirects=False,
+            ) as response:
+                if response.status_code in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("Location") or ""
+                    if not location:
+                        raise RuntimeError("missing redirect location")
+                    current_url = urljoin(current_url, location)
+                    continue
+                response.raise_for_status()
+                content_length = int(response.headers.get("content-length") or 0)
+                if content_length > _MAX_IMAGE_BYTES:
+                    raise ToolExecutionError(
+                        "reverse_image_search_bad_image",
+                        "图片超过 10 MiB，无法进行以图搜文。",
+                    )
+                buf = bytearray()
+                for chunk in response.iter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) > _MAX_IMAGE_BYTES:
+                        raise ToolExecutionError(
+                            "reverse_image_search_bad_image",
+                            "图片超过 10 MiB，无法进行以图搜文。",
+                        )
+                mime = str(response.headers.get("content-type") or "").split(";", 1)[0]
+                return bytes(buf), mime
+        response = client.get(current_url)
+        if getattr(response, "status_code", 200) in {301, 302, 303, 307, 308}:
+            location = response.headers.get("Location") or ""
+            if not location:
+                raise RuntimeError("missing redirect location")
+            current_url = urljoin(current_url, location)
+            continue
+        response.raise_for_status()
+        content_length = int(response.headers.get("content-length") or 0)
+        if content_length > _MAX_IMAGE_BYTES:
+            raise ToolExecutionError(
+                "reverse_image_search_bad_image",
+                "图片超过 10 MiB，无法进行以图搜文。",
+            )
+        mime = str(response.headers.get("content-type") or "").split(";", 1)[0]
+        return response.content, mime
+    raise RuntimeError("too many redirects")
+
+
 def _resolve_image(
     context: ToolContext,
     image_url: str,
@@ -159,10 +264,9 @@ def _resolve_image(
 ) -> tuple[bytes, str]:
     if image_url:
         try:
-            response = client.get(image_url)
-            response.raise_for_status()
-            data = response.content
-            mime = str(response.headers.get("content-type") or "").split(";", 1)[0]
+            data, mime = _download_public_image(client, image_url)
+        except ToolExecutionError:
+            raise
         except Exception as exc:
             raise ToolExecutionError(
                 "reverse_image_search_bad_image",

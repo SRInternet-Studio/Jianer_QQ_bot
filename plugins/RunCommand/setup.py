@@ -1,4 +1,4 @@
-import gc
+import asyncio
 import re
 import subprocess
 
@@ -95,7 +95,7 @@ async def _handle_command(command: str, event, actions):
         )
         return True
 
-    result = execute_command(command, subprocess)
+    result = await asyncio.to_thread(execute_command, command, subprocess)
     if result["returncode"] == 0:
         if str(command_lower.split(" ")[0]) == "echo":
             message = str(result["stdout"]).strip("\n")
@@ -104,7 +104,8 @@ async def _handle_command(command: str, event, actions):
     elif result["stderr"]:
         message = f"命令执行结果:\n❌ ERROR 执行失败，命令可能有误\nℹ️ INFO {result['stderr']}."
     else:
-        message = f"命令执行结果:\n❌ ERROR 执行失败，命令可能有误\nℹ️ INFO {result['stderr']}.\n❌ ERROR 返回码：{result['returncode']}."
+        output = result.get("stdout") or "无错误输出"
+        message = f"命令执行结果:\n❌ ERROR 执行失败，命令可能有误\nℹ️ INFO {output}.\n❌ ERROR 返回码：{result['returncode']}."
 
     await UniMessage.send(
         UniMessage.text(message),
@@ -117,8 +118,7 @@ async def _handle_command(command: str, event, actions):
 def _match_dangerous(command_lower: str) -> str | None:
     for pattern in DANGEROUS_PATTERNS:
         try:
-            re.compile(pattern)
-            if re.search(pattern, command_lower):
+            if re.search(pattern, command_lower, re.IGNORECASE):
                 return pattern
         except re.error as exc:
             print(f"无效屏蔽词条: {pattern}\n错误: {exc}")
@@ -127,7 +127,6 @@ def _match_dangerous(command_lower: str) -> str | None:
 
 async def get_user_info(uid, actions):
     try:
-        gc.collect()
         info = Manager.Ret.fetch(await actions.custom.get_stranger_info(user_id=uid, no_cache=True))
         if "nickname" not in info.data.raw:
             raise ValueError(f"{uid} is not a valid user ID.")

@@ -1049,7 +1049,7 @@ def _log_shutdown_errors(label: str, report: ShutdownReport) -> None:
 def find_plugin_path(plugin_name: str, *, enable: bool) -> Path | None:
     folder = Path(PLUGIN_FOLDER).resolve()
     wanted = plugin_name.strip()
-    if not wanted:
+    if not wanted or "/" in wanted or "\\" in wanted or ".." in wanted:
         return None
 
     candidates: list[Path] = []
@@ -1074,7 +1074,8 @@ def find_plugin_path(plugin_name: str, *, enable: bool) -> Path | None:
             )
 
     for candidate in candidates:
-        if candidate.exists():
+        resolved = candidate.resolve()
+        if resolved.parent == folder and resolved.exists():
             return candidate
 
     for entry in folder.iterdir() if folder.exists() else []:

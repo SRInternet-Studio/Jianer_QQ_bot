@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ipaddress
+import socket
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 from jianer import common as Manager
@@ -278,7 +281,7 @@ async def _image_bytes(
 ) -> bytes | None:
     value = str(source or "").strip()
     if value:
-        return await _download_image(value)
+        return await _download_image(value, allow_local=False)
     for attachment in getattr(context, "attachments", ()) or ():
         data = getattr(attachment, "data", None)
         mime = str(getattr(attachment, "mime", "") or "")
@@ -293,32 +296,128 @@ async def _image_bytes(
             or ""
         ).strip()
         if candidate:
-            return await _download_image(candidate)
+            return await _download_image(candidate, allow_local=True)
     return None
 
 
-async def _download_image(source: str) -> bytes | None:
+def _is_global_ip_text(value: str) -> bool:
+    try:
+        return ipaddress.ip_address(value).is_global
+    except ValueError:
+        return False
+
+
+async def _ensure_public_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ToolExecutionError(
+            "sticker_invalid_url",
+            "仅支持 http/https 公网图片链接。",
+        )
+    hostname = parsed.hostname.strip().rstrip(".").casefold()
+    if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(
+        (".local", ".internal")
+    ):
+        raise ToolExecutionError(
+            "sticker_blocked_url",
+            "不允许访问本地或内网地址。",
+        )
+    try:
+        ip = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if not ip.is_global:
+            raise ToolExecutionError(
+                "sticker_blocked_url",
+                "不允许访问非公网 IP 地址。",
+            )
+        return
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo,
+            hostname,
+            parsed.port or (443 if parsed.scheme == "https" else 80),
+            type=socket.SOCK_STREAM,
+        )
+    except OSError as exc:
+        raise ToolExecutionError(
+            "sticker_dns_failed",
+            "无法解析图片域名。",
+        ) from exc
+    if not infos or any(not _is_global_ip_text(info[4][0]) for info in infos):
+        raise ToolExecutionError(
+            "sticker_blocked_url",
+            "不允许访问解析到内网或保留地址的链接。",
+        )
+
+
+def _read_local_file_checked(path: Path) -> bytes | None:
+    if not path.is_file():
+        return None
+    if path.stat().st_size > _MAX_IMAGE_BYTES:
+        raise ToolExecutionError(
+            "sticker_image_too_large",
+            "图片超过 12 MiB，无法收藏。",
+        )
+    return path.read_bytes()
+
+
+async def _download_image(
+    source: str,
+    *,
+    allow_local: bool = False,
+) -> bytes | None:
     if source.startswith("base64:"):
-        return base64.b64decode(source[len("base64:") :], validate=False)
+        if not allow_local:
+            return None
+        raw = base64.b64decode(source[len("base64:") :], validate=False)
+        if len(raw) > _MAX_IMAGE_BYTES:
+            raise ToolExecutionError(
+                "sticker_image_too_large",
+                "图片超过 12 MiB，无法收藏。",
+            )
+        return raw
     if source.startswith("file://"):
+        if not allow_local:
+            return None
         return await asyncio.to_thread(
-            Path(source[len("file://") :]).read_bytes
+            _read_local_file_checked,
+            Path(source[len("file://") :]),
         )
     if Path(source).is_file():
-        return await asyncio.to_thread(Path(source).read_bytes)
+        if not allow_local:
+            return None
+        return await asyncio.to_thread(_read_local_file_checked, Path(source))
     if not source.startswith(("http://", "https://")):
         return None
     timeout = aiohttp.ClientTimeout(total=30)
+    current_url = source
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(source) as response:
-            if response.status != 200:
-                return None
-            data = bytearray()
-            async for chunk in response.content.iter_chunked(65536):
-                data.extend(chunk)
-                if len(data) > _MAX_IMAGE_BYTES:
+        for _ in range(4):
+            await _ensure_public_url(current_url)
+            async with session.get(current_url, allow_redirects=False) as response:
+                if response.status in {301, 302, 303, 307, 308}:
+                    location = response.headers.get("Location") or ""
+                    if not location:
+                        return None
+                    current_url = urljoin(current_url, location)
+                    continue
+                if response.status != 200:
+                    return None
+                content_length = int(response.headers.get("Content-Length") or 0)
+                if content_length > _MAX_IMAGE_BYTES:
                     raise ToolExecutionError(
                         "sticker_image_too_large",
                         "图片超过 12 MiB，无法收藏。",
                     )
-            return bytes(data)
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    data.extend(chunk)
+                    if len(data) > _MAX_IMAGE_BYTES:
+                        raise ToolExecutionError(
+                            "sticker_image_too_large",
+                            "图片超过 12 MiB，无法收藏。",
+                        )
+                return bytes(data)
+    return None

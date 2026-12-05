@@ -47,14 +47,15 @@ async def cmd_sleep(
         actions,
         sender=getattr(event, "sender", None),
     )
-    await actions.send(
-        user_id=ROOT_User[0],
-        message=Manager.Message(
-            Segments.Text(
-                f"用户 {nick} 在 {event.time_str} 休眠QQ机器人"
-            )
-        ),
-    )
+    if ROOT_User:
+        await actions.send(
+            user_id=ROOT_User[0],
+            message=Manager.Message(
+                Segments.Text(
+                    f"用户 {nick} 在 {event.time_str} 休眠QQ机器人"
+                )
+            ),
+        )
     await _send(
         actions,
         Manager,

@@ -45,7 +45,7 @@ DANGEROUS_PATTERNS = [
     r"netsh\s+.*(advfirewall\s+set\s+allprofiles\s+state\s+off|add\s+rule)", # Windows 防火墙操作
     r"/(etc|usr|bin|lib|root|var|home|boot|dev)(/|\s|$)", # 路径特征检测
     r"[A-Z]:\\(Windows|Program\s*Files|Users|System32)(\\|$)",
-    r"\\.*\.(sys|dll|exe|so|dylib|conf|cfg|db)\s*$"
+    r"\\.*\.(sys|dll|exe|so|dylib|conf|cfg|db)\s*$",
     
     # === 网络与远程控制类 ===
     r"(curl|wget)\s+.*(\.sh|\.py|\.exe)\s*(\||\$)",  # 下载可执行文件

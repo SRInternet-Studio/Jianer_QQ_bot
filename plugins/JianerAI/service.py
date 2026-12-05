@@ -51,7 +51,7 @@ from plugins.JianerAI.agent_runtime.content_store import (
     ContentStore,
     content_tools,
 )
-from plugins.JianerAI.agent_runtime.models import SessionKey
+from plugins.JianerAI.agent_runtime.models import SessionKey, permission_level
 from plugins.JianerAI.agent_runtime.profiles import ProfileStore
 from plugins.JianerAI.agent_runtime.sessions import AgentSessionManager
 from plugins.JianerAI.agent_runtime.store import ContextStore
@@ -123,6 +123,23 @@ from plugins.JianerAI.tools.stickers import sticker_tools
 
 
 _LOGGER = logging.getLogger("jianer_ai")
+
+
+def _batch_item_payload(item: Any) -> Mapping[str, Any]:
+    if not isinstance(item, Mapping):
+        return {}
+    payload = item.get("payload")
+    return payload if isinstance(payload, Mapping) else {}
+
+
+def _batch_item_sender(item: Any) -> Mapping[str, Any]:
+    sender = _batch_item_payload(item).get("sender")
+    return sender if isinstance(sender, Mapping) else {}
+
+
+def _batch_item_text(item: Any) -> str:
+    text = _batch_item_payload(item).get("text")
+    return str(text) if text is not None else ""
 _TRUE_WORDS = frozenset({"1", "true", "on", "yes", "开启", "打开", "开"})
 _FALSE_WORDS = frozenset({"0", "false", "off", "no", "关闭", "关"})
 _STATUS_WORDS = frozenset({"status", "状态"})
@@ -1939,11 +1956,7 @@ class JianerAIService:
             self.runtime,
         )
         prompt = "\n".join(
-            str(
-                (item.get("payload") or {}).get("text")
-                if isinstance(item.get("payload"), Mapping)
-                else ""
-            )
+            _batch_item_text(item)
             for item in batch
             if isinstance(item, Mapping)
         ).strip()
@@ -2019,20 +2032,12 @@ class JianerAIService:
                         + json.dumps(
                             {
                                 "display_name": str(
-                                    (
-                                        (item.get("payload") or {}).get("sender")
-                                        or {}
-                                    ).get("card")
-                                    or (
-                                        (item.get("payload") or {}).get("sender")
-                                        or {}
-                                    ).get("nickname")
+                                    _batch_item_sender(item).get("card")
+                                    or _batch_item_sender(item).get("nickname")
                                     or "unknown"
                                 ),
                                 "user_id": str(
-                                    (
-                                        item.get("payload") or {}
-                                    ).get("sender", {}).get("user_id", "")
+                                    _batch_item_sender(item).get("user_id", "")
                                     or principal
                                 ),
                                 "canonical_user_id": str(principal or ""),
@@ -2041,11 +2046,7 @@ class JianerAIService:
                             separators=(",", ":"),
                         )
                         + "\n"
-                        + str(
-                            (item.get("payload") or {}).get("text")
-                            if isinstance(item.get("payload"), Mapping)
-                            else ""
-                        )
+                        + _batch_item_text(item)
                     ),
                 }
                 for item in batch
@@ -2075,11 +2076,7 @@ class JianerAIService:
             time.perf_counter(),
         )
         batch_prompt = "\n".join(
-            str(
-                (item.get("payload") or {}).get("text")
-                if isinstance(item.get("payload"), Mapping)
-                else ""
-            )
+            _batch_item_text(item)
             for item in batch
             if isinstance(item, Mapping)
         ).strip()
@@ -2088,7 +2085,9 @@ class JianerAIService:
                 try:
                     await sink.finalize()
                 except Exception:
-                    pass
+                    self._log_exception(
+                        "JianerAI Agent error-path sink finalize failed"
+                    )
             self._log_ai_dialogue_failure(
                 {
                     "protocol": key.protocol,
@@ -2170,11 +2169,7 @@ class JianerAIService:
                 )
             )
             user_text = "\n".join(
-                str(
-                    (item.get("payload") or {}).get("text")
-                    if isinstance(item.get("payload"), Mapping)
-                    else ""
-                )
+                _batch_item_text(item)
                 for item in batch
                 if isinstance(item, Mapping)
             ).strip()
@@ -2404,6 +2399,9 @@ class JianerAIService:
     async def switch_model(
         self, event: Any, actions: Any, model: str
     ) -> bool:
+        if not self._is_admin(event):
+            await self._send_confused(event, actions)
+            return True
         normalized = str(model or "").strip()
         try:
             normalized = self.agent_api.activate(normalized)
@@ -2578,6 +2576,9 @@ class JianerAIService:
             await self._send_text(event, actions, caption, reply=False)
             return True
         if normalized in {"删除", "delete", "remove", "del"}:
+            if not self._is_admin(event):
+                await self._send_confused(event, actions)
+                return True
             sticker_id = _int_argument(argument)
             if sticker_id is None:
                 await self._send_text(
@@ -2648,32 +2649,12 @@ class JianerAIService:
             **self._target_kwargs(event),
         )
 
-        await asyncio.to_thread(self.presets.reload)
-        key = await self._conversation_key(event, actions)
-        lines = [
-            f"{self.options.bot_name} {self.options.bot_name_en} - 角色扮演后台",
-            "————————————————————",
-        ]
-        for preset in self.presets.list_presets():
-            marker = "（当前）" if preset.key == key.preset else ""
-            status = self._persona_status_label(preset)
-            lines.append(
-                f"{self.options.reminder}{preset.name}{marker} [{status}] - {preset.info}"
-            )
-        lines.extend(
-            [
-                "————————————————————",
-                f"{self.options.reminder}切换角色 [名称] —> 切换当前会话角色",
-                f"{self.options.reminder}重建人格 [名称] —> 用原始人设重新生成结构化人格",
-                f"{self.options.reminder}人格 迁移 —> 批量生成缺失的结构化人格",
-            ]
-        )
-        await self._send_text(event, actions, "\n".join(lines), reply=False)
-        return True
-
     async def switch_persona(
         self, event: Any, actions: Any, name: str
     ) -> bool:
+        if not self._is_admin(event):
+            await self._send_confused(event, actions)
+            return True
         try:
             result = await self.agent_sessions.switch_profile(
                 str(name or "").strip()
@@ -2682,26 +2663,6 @@ class JianerAIService:
             result = "找不到该全局人设。"
         await self._send_text(event, actions, result, reply=False)
         return True
-
-        try:
-            # Presets may be edited outside the running process. Reload on an
-            # explicit switch so the selected template is the current file,
-            # not the startup snapshot.
-            await asyncio.to_thread(self.presets.reload)
-            preset = self.presets.get(str(name or "").strip())
-        except (PresetError, UnknownPresetError):
-            await self._send_text(event, actions, "找不到该角色预设。", reply=False)
-            return True
-        base = self._conversation_base(event, actions)
-        if preset.persona_status == "stale":
-            await self._send_text(
-                event,
-                actions,
-                "该角色的原始人设已变化，当前暂用原文；可发送 "
-                f"{self.options.reminder}重建人格 {preset.name} 更新结构化人格。",
-                reply=False,
-            )
-        return await self._activate_preset(event, actions, base, preset)
 
     async def add_persona(
         self, event: Any, actions: Any, definition: str
@@ -2739,77 +2700,6 @@ class JianerAIService:
         await self._send_text(event, actions, text, reply=False)
         return True
 
-        existing = self._find_preset(name)
-        key = (
-            existing.key
-            if existing is not None
-            else self._new_preset_key(name)
-        )
-        try:
-            ensure_partition = getattr(
-                self.memory, "ensure_persona_partition", None
-            )
-            if callable(ensure_partition):
-                await asyncio.to_thread(ensure_partition, key)
-            preset = await asyncio.to_thread(
-                self.presets.upsert,
-                key=key,
-                name=name.strip(),
-                info=info.strip(),
-                template=template.strip(),
-            )
-        except Exception:
-            self._log_exception("JianerAI preset write failed")
-            await self._send_text(event, actions, "预设保存失败。", reply=False)
-            return True
-        await self._send_text(
-            event,
-            actions,
-            f"原始人设已保存，正在为「{name.strip()}」生成结构化人格……",
-            reply=False,
-        )
-        profile = await self._generate_persona_profile(
-            event,
-            actions,
-            preset,
-        )
-        if profile is None:
-            await self._send_text(
-                event,
-                actions,
-                (
-                    f"已{'更新' if existing else '添加'}预设: {name.strip()}；"
-                    "原始人设已保留，但结构化人格生成失败。当前会回退原文，"
-                    f"可发送 {self.options.reminder}重建人格 {name.strip()} 重试。"
-                ),
-                reply=False,
-            )
-            return True
-        try:
-            await asyncio.to_thread(self.presets.write_persona, key, profile)
-        except Exception:
-            self._log_exception("JianerAI structured persona write failed")
-            await self._send_text(
-                event,
-                actions,
-                (
-                    f"已{'更新' if existing else '添加'}预设: {name.strip()}；"
-                    "原始人设已保留，但结构化人格写入失败。"
-                ),
-                reply=False,
-            )
-            return True
-        await self._send_text(
-            event,
-            actions,
-            (
-                f"已{'更新' if existing else '添加'}预设: {name.strip()}；"
-                f"结构化人格已生成（{len(profile.to_json())} 字符）。"
-            ),
-            reply=False,
-        )
-        return True
-
     async def rebuild_persona(
         self,
         event: Any,
@@ -2834,46 +2724,6 @@ class JianerAIService:
         await self._send_text(event, actions, text, reply=False)
         return True
 
-        try:
-            await asyncio.to_thread(self.presets.reload)
-            preset = self.presets.get(str(name or "").strip())
-        except (PresetError, UnknownPresetError):
-            await self._send_text(event, actions, "找不到该角色预设。", reply=False)
-            return True
-        await self._send_text(
-            event,
-            actions,
-            f"正在为「{preset.name}」重新生成结构化人格……",
-            reply=False,
-        )
-        profile = await self._generate_persona_profile(event, actions, preset)
-        if profile is None:
-            await self._send_text(
-                event,
-                actions,
-                "结构化人格生成失败，原始人设未改变。",
-                reply=False,
-            )
-            return True
-        try:
-            await asyncio.to_thread(self.presets.write_persona, preset.key, profile)
-        except Exception:
-            self._log_exception("JianerAI structured persona rebuild failed")
-            await self._send_text(
-                event,
-                actions,
-                "结构化人格写入失败，原始人设未改变。",
-                reply=False,
-            )
-            return True
-        await self._send_text(
-            event,
-            actions,
-            f"「{preset.name}」结构化人格已更新（{len(profile.to_json())} 字符）。",
-            reply=False,
-        )
-        return True
-
     async def migrate_personas(
         self,
         event: Any,
@@ -2891,51 +2741,6 @@ class JianerAIService:
             f"已从原始模板导入 {len(imported)} 个全局人设。",
             reply=False,
         )
-        return True
-
-        await asyncio.to_thread(self.presets.reload)
-        presets = self.presets.list_presets()
-        await self._send_text(
-            event,
-            actions,
-            f"开始处理 {len(presets)} 个预设的结构化人格……",
-            reply=False,
-        )
-        created = 0
-        skipped = 0
-        failed: list[str] = []
-        for index, preset in enumerate(presets, start=1):
-            if not force and preset.persona_status == "structured":
-                skipped += 1
-                continue
-            await self._send_text(
-                event,
-                actions,
-                f"正在生成结构化人格 [{index}/{len(presets)}]：{preset.name}",
-                reply=False,
-            )
-            profile = await self._generate_persona_profile(event, actions, preset)
-            if profile is None:
-                failed.append(preset.name)
-                continue
-            try:
-                await asyncio.to_thread(
-                    self.presets.write_persona,
-                    preset.key,
-                    profile,
-                )
-                created += 1
-            except Exception:
-                self._log_exception(
-                    f"JianerAI structured persona migration failed for {preset.key}"
-                )
-                failed.append(preset.name)
-        summary = [
-            f"结构化人格迁移完成：生成 {created}，跳过 {skipped}，失败 {len(failed)}。"
-        ]
-        if failed:
-            summary.append("失败预设：" + "、".join(failed[:10]))
-        await self._send_text(event, actions, "\n".join(summary), reply=False)
         return True
 
     async def delete_persona(
@@ -2962,59 +2767,6 @@ class JianerAIService:
         except Exception:
             text = "无法删除当前正在使用的人设；请先切换人设。"
         await self._send_text(event, actions, text, reply=False)
-        return True
-
-        try:
-            preset = self.presets.get(str(name or "").strip())
-            deleted = await asyncio.to_thread(
-                self.presets.delete,
-                preset.key,
-            )
-        except (UnknownPresetError, PresetError):
-            deleted = False
-        if deleted:
-            default_preset = self.presets.get_default()
-            with self._state_lock:
-                affected_bases = [
-                    base
-                    for base, active in self._active_presets.items()
-                    if active == preset.key
-                ]
-                for base in affected_bases:
-                    self._active_presets[base] = default_preset.key
-                retired_keys = {
-                    key
-                    for collection in (
-                        self._histories,
-                        self._models,
-                        self._tts_enabled,
-                        self._agent_enabled,
-                        self._session_locks,
-                    )
-                    for key in collection
-                    if key.preset == preset.key
-                }
-                retired_sessions = {
-                    session_key
-                    for session_key in self._dialogue_sessions
-                    if session_key.preset == preset.key
-                }
-                for key in retired_keys:
-                    self._clear_history_locked(key)
-                    self._models.pop(key, None)
-                    self._tts_enabled.pop(key, None)
-                    self._agent_enabled.pop(key, None)
-                    self._session_locks.pop(key, None)
-                for session_key in retired_sessions:
-                    self._dialogue_sessions.pop(session_key, None)
-            for base in affected_bases:
-                await self._persist_active_preset(base, default_preset.key)
-        await self._send_text(
-            event,
-            actions,
-            f"已删除预设: {name.strip()}" if deleted else "无法删除该预设。",
-            reply=False,
-        )
         return True
 
     async def set_global_suffix(
@@ -3204,119 +2956,6 @@ class JianerAIService:
             reply=False,
         )
         return True
-        key = await self._conversation_key(event, actions)
-        if normalized in {
-            "tools",
-            "工具",
-            "subagent",
-            "subagents",
-            "sub-agent",
-            "子代理",
-            "子agent",
-        }:
-            if normalized not in {"tools", "工具"}:
-                active = self.subagent_registry.list_active(
-                    (
-                        key.protocol,
-                        key.self_id,
-                        key.kind.value,
-                        key.conversation_id,
-                        key.preset,
-                    )
-                )
-                if not active:
-                    text = "当前会话没有正在运行的 Sub-Agent。"
-                else:
-                    lines = [f"当前会话 Sub-Agent（{len(active)} 个）："]
-                    for item in active:
-                        lines.append(
-                            "- "
-                            f"{item['request_id']} "
-                            f"[{item['status']}] "
-                            f"已运行 {item['elapsed_seconds']} 秒："
-                            f"{item['goal']}"
-                        )
-                    text = "\n".join(lines)
-                await self._send_text(event, actions, text, reply=False)
-                return True
-            actor = await self._actor_resolver.resolve(
-                event, actions, self.runtime
-            )
-            context = self._tool_context(
-                event,
-                actions,
-                key,
-                await asyncio.to_thread(
-                    self._canonical_identity, event, actions
-                ),
-                actor=actor,
-                model=self._agent_model_for_key(
-                    SessionKey(
-                        scene_type=key.kind.value,
-                        scene_id=key.conversation_id,
-                        protocol=key.protocol,
-                        self_id=key.self_id,
-                    )
-                ),
-            )
-            names = [
-                spec.name
-                for spec in self._available_agent_tools(
-                    context,
-                    enabled=True,
-                    model=context.model,
-                )
-            ]
-            text = "当前可用 Agent 工具：\n" + (
-                "\n".join(f"- {name}" for name in names)
-                if names
-                else "- 无"
-            )
-            await self._send_text(event, actions, text, reply=False)
-            return True
-        if normalized in _TRUE_WORDS:
-            override: bool | None = True
-        elif normalized in _FALSE_WORDS:
-            override = False
-        elif normalized in {"auto", "自动", "默认"}:
-            override = None
-        elif normalized in _STATUS_WORDS or not normalized:
-            override = self._agent_override_for(key)
-        else:
-            await self._send_text(
-                event,
-                actions,
-                (
-                    f"用法：{self.options.reminder}Agent "
-                    "开启 / 关闭 / 自动 / 状态 / 工具"
-                ),
-                reply=False,
-            )
-            return True
-        if normalized not in _STATUS_WORDS and normalized:
-            with self._state_lock:
-                self._agent_enabled[key] = override
-            await self._persist_session(key)
-        effective = (
-            self.options.agent_enabled_default
-            if override is None
-            else bool(override)
-        )
-        model = self._model_for(key)
-        supports = getattr(self.providers, "supports_tools", None)
-        model_available = not callable(supports) or bool(supports(model))
-        mode = "自动" if override is None else ("开启" if override else "关闭")
-        availability = "可用" if model_available else "当前模型不支持"
-        await self._send_text(
-            event,
-            actions,
-            (
-                f"当前会话 Agent：{'开启' if effective else '关闭'}"
-                f"（模式：{mode}，工具能力：{availability}）。"
-            ),
-            reply=False,
-        )
-        return True
 
     async def resolve_shell_review(
         self,
@@ -3359,6 +2998,16 @@ class JianerAIService:
         return True
 
     async def clear_context(self, event: Any, actions: Any) -> bool:
+        if getattr(event, "group_id", None) is not None and not self._is_admin(event):
+            perm = self.agent_facade.permission_of(event, actions)
+            if permission_level(perm) < permission_level("any_admin"):
+                await self._send_text(
+                    event,
+                    actions,
+                    "仅群管理员或 Bot 主人可以清空群上下文。",
+                    reply=False,
+                )
+                return True
         session_key = AgentFacade.session_key(event)
         core = await self.agent_sessions.get_main(session_key)
         await core.clear()
@@ -5095,63 +4744,6 @@ class JianerAIService:
             "stale": "待重建",
             "legacy": "原文回退",
         }.get(preset.persona_status, "原文回退")
-
-    async def _persona_generation_model_for(
-        self,
-        event: Any,
-        actions: Any,
-    ) -> str:
-        configured = str(self.options.persona_generation_model or "").strip()
-        if configured:
-            try:
-                self.providers.get(configured)
-                return configured
-            except Exception:
-                self._log_info(
-                    f"JianerAI persona generation model unavailable: {configured}"
-                )
-        try:
-            key = await self._conversation_key(event, actions)
-            current = self._model_for(key)
-            self.providers.get(current)
-            return current
-        except Exception:
-            pass
-        available = self.providers.list_models()
-        if self.options.default_model in available:
-            return self.options.default_model
-        if available:
-            return next(iter(available))
-        return ""
-
-    async def _generate_persona_profile(
-        self,
-        event: Any,
-        actions: Any,
-        preset: Preset,
-    ) -> Any | None:
-        model = await self._persona_generation_model_for(event, actions)
-        if not model:
-            self._log_info("JianerAI persona generation has no available model")
-            return None
-        try:
-            return await self.persona_generator.generate(
-                model_key=model,
-                source_text=preset.template,
-                source_name=preset.name,
-                info=preset.info,
-            )
-        except ProviderError as exc:
-            self._log_info(
-                f"JianerAI persona generation failed for {preset.key}: "
-                f"{type(exc).__name__}"
-            )
-            return None
-        except Exception:
-            self._log_exception(
-                f"JianerAI unexpected persona generation failure for {preset.key}"
-            )
-            return None
 
     def _render_persona(
         self,

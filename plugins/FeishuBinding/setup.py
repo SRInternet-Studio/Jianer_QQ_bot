@@ -7,6 +7,7 @@ import re
 from jianer import events
 from jianer.plugins import PluginMetadata
 
+from bot import auth_store
 from bot import feishu_bindings
 from bot import plugin_state
 from bot import plugin_support as support
@@ -36,6 +37,40 @@ async def _bind(event, actions, qq_id: str) -> None:
             reply=getattr(event, "group_id", None) is not None,
         )
         return
+    is_super = support.is_super(event)
+    if not is_super:
+        runtime = plugin_state.get_runtime()
+        super_file_users, manage_file_users = auth_store.read_user_groups()
+        privileged_qqs = {
+            str(item)
+            for item in (
+                *runtime.get("root_users", ()),
+                *runtime.get("super_users", ()),
+                *runtime.get("manage_users", ()),
+                *super_file_users,
+                *manage_file_users,
+            )
+            if str(item).strip()
+        }
+        if qq_id in privileged_qqs:
+            await support.send_text(
+                event,
+                actions,
+                "绑定失败：无法自助绑定管理员 QQ，请联系管理员配置。",
+                reply=getattr(event, "group_id", None) is not None,
+            )
+            return
+        existing_bindings = feishu_bindings.load_feishu_bindings()
+        current_open_id = str(event.user_id)
+        for bound_open_id, bound_qq in existing_bindings.items():
+            if bound_qq == qq_id and str(bound_open_id) != current_open_id:
+                await support.send_text(
+                    event,
+                    actions,
+                    "绑定失败：该 QQ 已被其他飞书账号绑定。",
+                    reply=getattr(event, "group_id", None) is not None,
+                )
+                return
     if not feishu_bindings.bind_feishu_user(
         str(event.user_id),
         qq_id,

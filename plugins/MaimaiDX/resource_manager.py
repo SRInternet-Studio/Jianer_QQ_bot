@@ -147,17 +147,10 @@ async def _download(
 
     timeout = httpx.Timeout(connect=30, read=None, write=60, pool=30)
     async with client_factory(timeout=timeout, follow_redirects=True) as client:
-        async with client.stream("GET", archive.url, headers=headers) as response:
-            if partial.exists() and response.status_code != 206:
-                partial.unlink(missing_ok=True)
-                downloaded = 0
-                response = await client.get(archive.url)
-                response.raise_for_status()
-                payload = response.iter_bytes()
-            else:
-                response.raise_for_status()
-                payload = response.aiter_bytes()
-            content_length = int(response.headers.get("content-length", 0) or 0)
+        async def _write_stream(resp: httpx.Response, *, append: bool) -> None:
+            nonlocal downloaded, progress_bucket
+            resp.raise_for_status()
+            content_length = int(resp.headers.get("content-length", 0) or 0)
             total = downloaded + content_length if content_length else None
             progress_bucket = log_progress(
                 downloaded,
@@ -166,9 +159,9 @@ async def _download(
                 force=True,
                 bucket=progress_bucket,
             )
-            mode = "ab" if partial.exists() else "wb"
+            mode = "ab" if append else "wb"
             with partial.open(mode) as stream:
-                async for chunk in payload:
+                async for chunk in resp.aiter_bytes():
                     if chunk:
                         stream.write(chunk)
                         downloaded += len(chunk)
@@ -185,6 +178,22 @@ async def _download(
                 force=True,
                 bucket=progress_bucket,
             )
+
+        need_full_retry = False
+        async with client.stream("GET", archive.url, headers=headers) as response:
+            if partial.exists() and response.status_code != 206:
+                partial.unlink(missing_ok=True)
+                downloaded = 0
+                need_full_retry = True
+            else:
+                await _write_stream(response, append=partial.exists())
+
+        if need_full_retry:
+            retry_headers = {k: v for k, v in headers.items() if k != "Range"}
+            async with client.stream(
+                "GET", archive.url, headers=retry_headers
+            ) as retry_response:
+                await _write_stream(retry_response, append=False)
 
     if archive.sha256:
         digest = await asyncio.to_thread(_sha256, partial)

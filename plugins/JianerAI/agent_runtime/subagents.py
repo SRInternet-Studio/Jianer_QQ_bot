@@ -123,10 +123,18 @@ class SubAgentManager:
         )
         return f"Sub-Agent #{sub_id}「{normalized_name}」已创建。"
 
-    async def destroy(self, sub_id: int) -> str:
-        agent = self._agents.pop(int(sub_id), None)
+    async def destroy(
+        self,
+        sub_id: int,
+        *,
+        owner: SessionKey | None = None,
+    ) -> str:
+        agent = self._agents.get(int(sub_id))
         if agent is None:
             return f"Sub-Agent #{sub_id} 不存在。"
+        if owner is not None and agent.owner != owner:
+            return f"无权销毁 Sub-Agent #{sub_id}。"
+        self._agents.pop(int(sub_id), None)
         if agent.core.working:
             agent.core.request_stop()
         await agent.core.save()
@@ -136,21 +144,33 @@ class SubAgentManager:
         )
         return f"Sub-Agent #{sub_id}「{agent.name}」已销毁。"
 
-    def list(self) -> str:
-        if not self._agents:
+    def list(self, owner: SessionKey | None = None) -> str:
+        agents = (
+            [a for a in self._agents.values() if a.owner == owner]
+            if owner is not None
+            else list(self._agents.values())
+        )
+        if not agents:
             return f"暂无 Sub-Agent（0/{self.MAX_SUBAGENTS}）。"
-        lines = [f"Sub-Agent 列表（{len(self._agents)}/{self.MAX_SUBAGENTS}）："]
-        for agent in self._agents.values():
+        lines = [f"Sub-Agent 列表（{len(agents)}/{self.MAX_SUBAGENTS}）："]
+        for agent in agents:
             lines.append(
                 f"#{agent.sub_id}「{agent.name}」[{agent.status}] "
                 f"owner={agent.owner.value}"
             )
         return "\n".join(lines)
 
-    async def status(self, sub_id: int) -> str:
+    async def status(
+        self,
+        sub_id: int,
+        *,
+        owner: SessionKey | None = None,
+    ) -> str:
         agent = self._agents.get(int(sub_id))
         if agent is None:
             return f"Sub-Agent #{sub_id} 不存在。"
+        if owner is not None and agent.owner != owner:
+            return f"无权访问 Sub-Agent #{sub_id}。"
         await agent.core.ensure_loaded()
         return (
             f"Sub-Agent #{sub_id}「{agent.name}」\n"
@@ -165,10 +185,13 @@ class SubAgentManager:
         content: str,
         *,
         parent_context: ToolContext | None = None,
+        owner: SessionKey | None = None,
     ) -> str:
         agent = self._agents.get(int(sub_id))
         if agent is None:
             return f"Sub-Agent #{sub_id} 不存在。"
+        if owner is not None and agent.owner != owner:
+            return f"无权操作 Sub-Agent #{sub_id}。"
         text = str(content or "").strip()
         if not text:
             return "投喂内容不能为空。"
@@ -209,6 +232,15 @@ class SubAgentManager:
             result = await agent.core.event_handler(text, context=context)
             if result.text.strip() and result.text.strip() != "{}":
                 self.report(agent, result.text.strip())
+        except Exception as exc:
+            if self.logger is not None:
+                try:
+                    self.logger.exception(
+                        "Sub-Agent #%s feed failed", agent.sub_id
+                    )
+                except Exception:
+                    pass
+            self.report(agent, f"执行失败：{type(exc).__name__}: {exc}")
         finally:
             agent.status = "idle"
 
@@ -234,11 +266,20 @@ class SubAgentManager:
         self._report_index[report_id] = record
         return report_id
 
-    async def reply(self, report_id: str, content: str) -> str:
+    async def reply(
+        self,
+        report_id: str,
+        content: str,
+        *,
+        owner: SessionKey | None = None,
+    ) -> str:
         text = str(content or "").strip()
-        report = self._report_index.pop(str(report_id), None)
+        report = self._report_index.get(str(report_id))
         if report is None:
             return "找不到待回复的 Sub-Agent 报告。"
+        if owner is not None and str(report.get("owner") or "") != owner.value:
+            return "无权回复该 Sub-Agent 报告。"
+        self._report_index.pop(str(report_id), None)
         agent = self._agents.get(int(report.get("sub_id") or 0))
         if agent is None:
             return "对应 Sub-Agent 已不存在。"
@@ -350,6 +391,11 @@ class _SubPromptBuilder:
 
 
 def subagent_tools(manager: SubAgentManager) -> tuple[ToolSpec, ...]:
+    def _owner_scope(context: ToolContext) -> SessionKey | None:
+        if getattr(context, "perm_group", "") == "bot_owner":
+            return None
+        return _source(context)
+
     async def create(context: ToolContext, arguments: dict[str, Any]) -> str:
         return await manager.create(
             name=str(arguments.get("name") or ""),
@@ -359,22 +405,27 @@ def subagent_tools(manager: SubAgentManager) -> tuple[ToolSpec, ...]:
         )
 
     async def destroy(context: ToolContext, arguments: dict[str, Any]) -> str:
-        del context
-        return await manager.destroy(int(arguments.get("sub_id", 0)))
+        return await manager.destroy(
+            int(arguments.get("sub_id", 0)),
+            owner=_owner_scope(context),
+        )
 
     async def list_agents(context: ToolContext, arguments: dict[str, Any]) -> str:
-        del context, arguments
-        return manager.list()
+        del arguments
+        return manager.list(owner=_owner_scope(context))
 
     async def status(context: ToolContext, arguments: dict[str, Any]) -> str:
-        del context
-        return await manager.status(int(arguments.get("sub_id", 0)))
+        return await manager.status(
+            int(arguments.get("sub_id", 0)),
+            owner=_owner_scope(context),
+        )
 
     async def feed(context: ToolContext, arguments: dict[str, Any]) -> str:
         return await manager.feed(
             int(arguments.get("sub_id", 0)),
             str(arguments.get("content") or ""),
             parent_context=context,
+            owner=_owner_scope(context),
         )
 
     async def report(context: ToolContext, arguments: dict[str, Any]) -> str:
@@ -392,10 +443,10 @@ def subagent_tools(manager: SubAgentManager) -> tuple[ToolSpec, ...]:
         return f"报告已提交：{report_id}"
 
     async def reply(context: ToolContext, arguments: dict[str, Any]) -> str:
-        del context
         return await manager.reply(
             str(arguments.get("report_id") or ""),
             str(arguments.get("content") or ""),
+            owner=_owner_scope(context),
         )
 
     asset = {

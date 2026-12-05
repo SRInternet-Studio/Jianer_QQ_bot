@@ -1,21 +1,40 @@
 import json
 import asyncio
+from pathlib import Path
 import aiohttp
 from aiohttp import ClientTimeout
 
-# WebSocket URL配置
-with open("config.json", "r", encoding="utf-8") as f:
-    config = json.load(f)
+_DEFAULT_WS_URL = "ws://127.0.0.1:8080"
 
-protocol = config.get("protocol", "OneBot")
-connections = config.get("connections", config.get("Connections", {}))
-conn_config = connections.get(protocol, connections.get("OneBot", {}))
-is_milky = str(protocol).lower() == "milky"
-ws_path = "/event" if is_milky else ""
-WEBSOCKET_URL = f"ws://{conn_config.get('host', '127.0.0.1')}:{conn_config.get('port', 8080)}{ws_path}"
-WS_HEADERS = {}
-if conn_config.get("auth"):
-    WS_HEADERS["Authorization"] = f"Bearer {conn_config.get('auth')}"
+
+def _load_ws_config(config_path: str | Path = "config.json") -> tuple[str, str, dict[str, str]]:
+    """按需读取 config.json 中的协议、WebSocket 地址与认证头，缺失时回退默认值。"""
+    try:
+        with open(config_path, "r", encoding="utf-8") as f:
+            config = json.load(f)
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return "onebot", _DEFAULT_WS_URL, {}
+
+    if not isinstance(config, dict):
+        return "onebot", _DEFAULT_WS_URL, {}
+
+    protocol = config.get("protocol", "OneBot")
+    connections = config.get("connections", config.get("Connections", {}))
+    if not isinstance(connections, dict):
+        connections = {}
+    conn_config = connections.get(protocol, connections.get("OneBot", {}))
+    if not isinstance(conn_config, dict):
+        conn_config = {}
+    is_milky = str(protocol).lower() == "milky"
+    ws_path = "/event" if is_milky else ""
+    url = f"ws://{conn_config.get('host', '127.0.0.1')}:{conn_config.get('port', 8080)}{ws_path}"
+    headers: dict[str, str] = {}
+    if conn_config.get("auth"):
+        headers["Authorization"] = f"Bearer {conn_config.get('auth')}"
+    return str(protocol).strip().lower(), url, headers
+
+
+_CONFIG_PROTOCOL, WEBSOCKET_URL, WS_HEADERS = _load_ws_config()
 
 
 async def get_user_info_from_websocket(user_id, Manager=None, actions=None):
@@ -38,13 +57,18 @@ async def get_user_info_from_websocket(user_id, Manager=None, actions=None):
                 raw = getattr(data, "raw", None)
                 if isinstance(raw, dict) and raw:
                     return True, raw
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"actions.get_stranger_info 获取用户 {user_id} 失败: {exc}")
+        protocol, ws_url, ws_headers = _load_ws_config()
+        actions_protocol = str(getattr(actions, "protocol", "") or "").strip().lower()
+        effective_protocol = actions_protocol or protocol
+        if effective_protocol in {"feishu", "milky"}:
+            return False, None
         # 设置超时时间：连接超时10秒，总超时30秒
         timeout = ClientTimeout(total=30, connect=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            connect_kwargs = {"headers": WS_HEADERS} if WS_HEADERS else {}
-            async with session.ws_connect(WEBSOCKET_URL, **connect_kwargs) as ws:
+            connect_kwargs = {"headers": ws_headers} if ws_headers else {}
+            async with session.ws_connect(ws_url, **connect_kwargs) as ws:
                 # 构造请求数据
                 request_data = {
                     "action": "get_stranger_info",

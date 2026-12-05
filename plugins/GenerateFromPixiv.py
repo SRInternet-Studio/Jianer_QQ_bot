@@ -153,7 +153,6 @@ async def _fetch_pixiv(tags_text: str) -> dict | None:
     print(url)
 
     async with aiohttp.ClientSession(
-        connector=aiohttp.TCPConnector(ssl=False),
         timeout=aiohttp.ClientTimeout(10),
     ) as session:
         async with session.get(url=url) as response:

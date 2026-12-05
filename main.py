@@ -4,8 +4,6 @@
 # Made by 思锐工作室
 # link: https://github.com/SRInternet-Studio/Jianer_QQ_bot/
 
-from Tools.tools import *
-
 import faulthandler
 
 faulthandler.enable()
@@ -17,6 +15,8 @@ import sys
 import time
 
 os.chdir(os.path.dirname(os.path.abspath(sys.argv[0])))
+
+from Tools.tools import *
 
 from cfgr.manager import Serializers
 
@@ -312,14 +312,15 @@ async def _handler_impl(
                     actions,
                     sender=getattr(event, "sender", None),
                 )
-                await actions.send(
-                    user_id=ROOT_User[0],
-                    message=Manager.Message(
-                        Segments.Text(
-                            f"用户 {nick} 在 {event.time_str} 重启QQ机器人"
-                        )
-                    ),
-                )
+                if ROOT_User:
+                    await actions.send(
+                        user_id=ROOT_User[0],
+                        message=Manager.Message(
+                            Segments.Text(
+                                f"用户 {nick} 在 {event.time_str} 重启QQ机器人"
+                            )
+                        ),
+                    )
                 await actions.send(
                     group_id=event.group_id,
                     message=Manager.Message(

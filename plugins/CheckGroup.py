@@ -1,7 +1,3 @@
-import json
-import uuid
-
-import aiohttp
 from jianer.plugins import PluginMetadata
 from jianer.plugins.builtin.alconna import Command, UniMessage
 
@@ -17,30 +13,32 @@ __plugin_meta__ = PluginMetadata(
 _command = f"{plugin_state.get_runtime().get('reminder', '')}开群"
 
 
-async def get_group_info_from_ws(group_id):
-    async with aiohttp.ClientSession() as session:
-        async with session.ws_connect(plugin_state.websocket_url()) as ws:
-            request_id = str(uuid.uuid4())
-            payload = {
-                "action": "get_group_info",
-                "params": {"group_id": group_id, "no_cache": True},
-                "echo": request_id,
-            }
-            await ws.send_str(json.dumps(payload))
-
-            async for msg in ws:
-                if msg.type == aiohttp.WSMsgType.TEXT:
-                    response_data = json.loads(msg.data)
-                    if response_data.get("echo") == request_id:
-                        return response_data.get("data")
-                elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
-                    break
+def _extract_group_dict(data) -> dict | None:
+    if data is None:
+        return None
+    raw = getattr(data, "raw", None)
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(data, dict):
+        return data
+    if hasattr(data, "group_id") or hasattr(data, "group_name"):
+        return {
+            "group_id": getattr(data, "group_id", "未知"),
+            "group_name": getattr(data, "group_name", "未知"),
+            "member_count": getattr(data, "member_count", "未知"),
+            "max_member_count": getattr(data, "max_member_count", "未知"),
+        }
     return None
+
+
+async def _fetch_group_info(group_id: int, actions) -> dict | None:
+    result = await actions.get_group_info(group_id)
+    return _extract_group_dict(getattr(result, "data", None))
 
 
 @Command(_command).handle()
 @Command(f"{_command} <group>").handle()
-async def check_group(event, group: str = "") -> bool | None:
+async def check_group(event, actions, group: str = "") -> bool | None:
     if getattr(event, "group_id", None) is None:
         return False
 
@@ -60,10 +58,10 @@ async def check_group(event, group: str = "") -> bool | None:
         return
 
     try:
-        group_info = await get_group_info_from_ws(uid)
+        group_info = await _fetch_group_info(uid, actions)
         print(f"Debug: group_info type: {type(group_info)}, content: {group_info}")
     except Exception as e:
-        print(f"get_group {uid} failed via websocket: {e}")
+        print(f"get_group {uid} failed via actions: {e}")
         r = f'''{bot_name} {bot_name_en} - {one_slogan}
 ————————————————————
 失败: 获取群信息时出错: {e}'''
@@ -102,4 +100,4 @@ def parse_group_info(group_dict):
 
     except Exception as e:
         print(f"解析失败: {e}")
-        return "", "无法打开该群的信息"
+        return "无法打开该群的信息", ""

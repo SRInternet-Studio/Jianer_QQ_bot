@@ -175,9 +175,9 @@ class ToolRegistry:
                 )
             ):
                 continue
-            if permission_rank.get(spec.perm, -1) > permission_rank.get(
-                current_permission,
-                -1,
+            if spec.perm not in permission_rank or (
+                permission_rank[spec.perm]
+                > permission_rank.get(current_permission, -1)
             ):
                 continue
             if (

@@ -228,7 +228,7 @@ class AgentCore:
                 }
             )
             turns.append(response.turn)
-            for provider_call in response.tool_calls:
+            for idx, provider_call in enumerate(response.tool_calls):
                 self._raise_if_stopped()
                 call_started = time.perf_counter()
                 self._log_tool_event(
@@ -293,6 +293,15 @@ class AgentCore:
                     bool(getattr(context, "release_requested", False))
                     or (spec is not None and spec.release)
                 ):
+                    for skipped_call in response.tool_calls[idx + 1 :]:
+                        self.history.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": str(skipped_call.id),
+                                "name": str(skipped_call.name),
+                                "content": '{"ok":false,"skipped":"released"}',
+                            }
+                        )
                     return CoreResult(final_text, rounds, tool_count)
         return CoreResult(final_text, rounds, tool_count)
 

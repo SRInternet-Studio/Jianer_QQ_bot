@@ -110,20 +110,21 @@ def create_app(
     async def search(q: str = Query(default=""), limit: int = Query(default=10, ge=1, le=100), mode: str = Query(default="search"), person_id: str = Query(default=""), chat_id: str = Query(default=""), group_id: str = Query(default="")) -> dict[str, Any]:
         return await adapter.search(q, limit, mode, person_id=person_id, chat_id=chat_id, group_id=group_id)
 
+    @app.get("/api/graph", dependencies=[Depends(auth)])
+    async def graph(q: str = Query(default=""), limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
+        return await adapter.graph(q, limit)
+
+    @app.get("/api/config", dependencies=[Depends(auth)])
+    async def config_snapshot() -> dict[str, Any]:
+        return {"config": await adapter.config_snapshot(), "console": {"host": console_config.host, "port": console_config.port}}
+
     @app.get("/api/{resource}", dependencies=[Depends(auth)])
     async def list_resource(resource: str, limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0), include_deleted: bool = Query(default=False), q: str = Query(default="")) -> dict[str, Any]:
-        if resource == "graph":
-            return await adapter.graph(q, limit)
-        if resource == "config":
-            return {"config": await adapter.config_snapshot(), "console": {"host": console_config.host, "port": console_config.port}}
+        del q
         allowed = {"paragraphs", "relations", "facts", "sources", "episodes", "profiles", "recycle-bin", "deleted-relations"}
         if resource not in allowed:
             raise HTTPException(status_code=404, detail="resource not found")
         return await adapter.list_items(resource, limit, offset, include_deleted)
-
-    @app.get("/api/graph", dependencies=[Depends(auth)])
-    async def graph(q: str = Query(default=""), limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
-        return await adapter.graph(q, limit)
 
     @app.get("/api/profile/{person_id}", dependencies=[Depends(auth)])
     async def profile(person_id: str, limit: int = Query(default=10, ge=1, le=100)) -> dict[str, Any]:
@@ -146,10 +147,6 @@ def create_app(
         if area not in {"source", "episode", "profile", "fact", "runtime", "import", "bundle", "tuning", "v5", "delete", "correction", "fuzzy_modify"}:
             raise HTTPException(status_code=404, detail="admin area not found")
         return await adapter.admin(area, action, payload)
-
-    @app.get("/api/config", dependencies=[Depends(auth)])
-    async def config_snapshot() -> dict[str, Any]:
-        return {"config": await adapter.config_snapshot(), "console": {"host": console_config.host, "port": console_config.port}}
 
     root = Path(static_dir) if static_dir else Path(__file__).with_name("static")
     index = root / "index.html"

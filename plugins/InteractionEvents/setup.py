@@ -66,6 +66,17 @@ async def _ping(event, actions):
 async def _toggle_emoji_repeat(event, actions):
     if getattr(event, "group_id", None) is None:
         return False
+    if not support.is_admin(event):
+        confused_word = str(
+            _runtime().get("confused_word") or "{bot_name}不能这么做。"
+        )
+        bot_name = str(_runtime().get("bot_name", _BOT_NAME))
+        await support.send_text(
+            event,
+            actions,
+            confused_word.format(bot_name=bot_name),
+        )
+        return True
     _ensure_runtime_defaults()
     runtime = _runtime()
     runtime["emoji_repeat_enabled"] = not bool(
@@ -92,10 +103,18 @@ async def _grass(event, actions):
 async def _placeholder(event, actions):
     if getattr(event, "group_id", None) is None:
         return False
+    path = os.path.abspath("./assets/sc114.png")
+    if not os.path.exists(path):
+        await support.send_text(
+            event,
+            actions,
+            "资源文件 assets/sc114.png 缺失，无法生成。",
+        )
+        return True
     await support.send_message(
         event,
         actions,
-        UniMessage.image(os.path.abspath("./assets/sc114.png")),
+        UniMessage.image(path),
     )
     return True
 
@@ -177,7 +196,7 @@ async def _on_notify(event, actions):
 
 
 async def _on_member_increase(event, actions):
-    if int(getattr(event, "user_id", 0)) == int(getattr(event, "self_id", -1)):
+    if str(getattr(event, "user_id", "")) == str(getattr(event, "self_id", "")):
         return
     runtime = _runtime()
     if runtime.get("wait_for_add_in", False):

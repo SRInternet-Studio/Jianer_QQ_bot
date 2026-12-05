@@ -28,8 +28,9 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import Future
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Coroutine, TypeVar
 
@@ -183,13 +184,18 @@ class JianerMemoryAdapter:
         self._lock = threading.RLock()
         self._initialize_ledger()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(str(self._ledger_path), timeout=30.0, check_same_thread=False)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA busy_timeout=30000")
-        return connection
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _initialize_ledger(self) -> None:
         with self._connect() as connection:
@@ -258,6 +264,16 @@ class JianerMemoryAdapter:
                     ON episodes(preset, protocol, self_id, conversation_kind, conversation_id, occurred_at DESC);
                 """
             )
+            try:
+                connection.execute(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_jianer_active_fact_live
+                        ON memories(scope, preset, subject_id, canonical_fact)
+                        WHERE deleted_at IS NULL
+                    """
+                )
+            except sqlite3.IntegrityError:
+                _LOGGER.warning("existing duplicate active facts prevent creating partial unique index idx_jianer_active_fact_live")
 
     def __getattr__(self, name: str) -> Any:
         legacy = object.__getattribute__(self, "_legacy")
@@ -761,7 +777,7 @@ class JianerMemoryAdapter:
                     if scope == "person":
                         return tuple(self._fallback_call("query_memories", canonical_user_id=subject_id, preset=preset, query=query, limit=limit))
                 except Exception:
-                    pass
+                    _LOGGER.warning("legacy memory query fallback failed", exc_info=True)
             return self._search_records(scope=scope, preset=preset, subject_id=subject_id, query=query, limit=limit)
 
     def query_memories(self, *, canonical_user_id: str, preset: Any = "default", query: str = "", limit: int = 6) -> tuple[MemoryRecord, ...]:
@@ -945,6 +961,10 @@ class JianerMemoryAdapter:
             for name in ("protocol", "self_id", "group_id")
             if name in kwargs
         }
+        if _scope(scope) == "group" and not _text(lookup_kwargs.get("group_id")):
+            fallback_group_id = _text(kwargs.get("conversation_id"))
+            if fallback_group_id:
+                lookup_kwargs["group_id"] = fallback_group_id
         row = self._lookup_row(scope=scope, canonical_user_id=canonical_user_id, preset=preset, memory_id=memory_id, **lookup_kwargs)
         if row is None:
             return False

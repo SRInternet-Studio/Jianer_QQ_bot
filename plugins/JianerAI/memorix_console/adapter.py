@@ -25,12 +25,35 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
+import re
+
+_SECRET_KEY_TOKENS = frozenset(
+    {"api_key", "apikey", "token", "secret", "password", "passwd", "auth", "credential", "credentials"}
+)
+
+
+def _is_secret_key(key: str) -> bool:
+    norm = key.strip().casefold()
+    if not norm:
+        return False
+    if norm in _SECRET_KEY_TOKENS:
+        return True
+    parts = [part for part in re.split(r"[_\-\s.]+", norm) if part]
+    if not parts:
+        return False
+    if parts[-1] in {"token", "secret", "password", "passwd", "apikey", "credential", "credentials", "auth"}:
+        return True
+    if len(parts) >= 2 and parts[-2:] == ["api", "key"]:
+        return True
+    return False
+
+
 def _redact_config(value: Any, *, key: str = "") -> Any:
     if isinstance(value, Mapping):
         return {str(name): _redact_config(item, key=str(name)) for name, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_redact_config(item, key=key) for item in value]
-    if key.casefold() in {"api_key", "apikey", "token", "secret", "password"} and value:
+    if _is_secret_key(key) and value:
         return "[redacted]"
     return value
 
@@ -197,7 +220,18 @@ class MemoryConsoleAdapter:
         if direct:
             method, args, kwargs = direct
             try:
-                rows = await self._call(getattr(metadata, method, None), *args, **kwargs)
+                if self._kernel_bridge is not None:
+                    async def operation(bound_kernel: Any) -> Any:
+                        bound_meta = getattr(bound_kernel, "metadata_store", None)
+                        bound_fn = getattr(bound_meta, method, None)
+                        if not callable(bound_fn):
+                            return None
+                        res = bound_fn(*args, **kwargs)
+                        return await res if inspect.isawaitable(res) else res
+
+                    rows = await asyncio.to_thread(self._kernel_bridge._call_kernel, operation)
+                else:
+                    rows = await self._call(getattr(metadata, method, None), *args, **kwargs)
                 return {"resource": resource, "items": _jsonable(rows or [])}
             except Exception as exc:
                 return {"resource": resource, "items": [], "error": str(exc)}
@@ -271,7 +305,7 @@ class MemoryConsoleAdapter:
             # their JSON body includes the UI's selected action.
             arguments = dict(payload or {})
             arguments.pop("action", None)
-            return _jsonable(await self._call(method, action=action, **arguments))
+            return _jsonable(await self._kernel_call(f"memory_{area}_admin", action=action, **arguments))
         except Exception as exc:
             return {"success": False, "error": str(exc), "area": area, "action": action}
 
