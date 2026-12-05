@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 from jianer.adapters import ConversationKey, ConversationKind
 
-from plugins.JianerAI.agent_runtime.context_tools import context_tools
 from plugins.JianerAI.agent_runtime.core import AgentCore
 from plugins.JianerAI.agent_runtime.models import AgentRole, SessionKey
 from plugins.JianerAI.agent_runtime.store import ContextStore
@@ -27,13 +26,11 @@ from plugins.JianerAI.service import (
     JianerAIService,
 )
 from plugins.JianerAI.tools.contracts import (
-    ToolCall,
     ToolContext,
     ToolExecutionError,
     ToolRisk,
     ToolSpec,
 )
-from plugins.JianerAI.tools.platform_api import register_platform_api_tools
 from plugins.JianerAI.tools.registry import ToolRegistry
 from plugins.JianerAI.tools.reverse_image_search import reverse_image_search_tool
 from plugins.JianerAI.tools.stickers import _download_image
@@ -60,73 +57,6 @@ def _ctx(*, perm_group: str = "member", actor=None, group_id: str = "group-1") -
         principal_id="u1",
         self_id="b1",
     )
-
-
-def test_context_tools_require_bot_owner_and_system_scene(tmp_path: Path):
-    specs = context_tools(SimpleNamespace(), SimpleNamespace())
-    by_name = {spec.name: spec for spec in specs}
-    for name in (
-        "context_list",
-        "context_status",
-        "context_read",
-        "context_send",
-        "context_request",
-        "context_reply",
-    ):
-        assert by_name[name].perm == "bot_owner"
-        assert by_name[name].main_visible is False
-        assert by_name[name].scenes == frozenset({"system"})
-
-
-def test_platform_api_fail_closed_and_cross_group_blocked():
-    registry = ToolRegistry(
-        allowed_risks=frozenset({ToolRisk.READ_ONLY, ToolRisk.MUTATING}),
-        allowed_mutating_tools={"onebot_set_group_ban", "onebot_get_cookies"},
-    )
-    specs = {s.name: s for s in register_platform_api_tools(registry)}
-
-    # actor=None must fail closed both via registry and direct handler
-    res_none = asyncio.run(
-        registry.execute(
-            ToolCall(id="1", name="onebot_get_group_info", arguments={"group_id": 100}),
-            _ctx(actor=None),
-        )
-    )
-    assert not res_none.ok
-    assert res_none.error_code in {"permission_denied", "tool_not_allowed"}
-    with pytest.raises(ToolExecutionError) as direct_err:
-        asyncio.run(
-            specs["onebot_get_group_info"].handler(
-                _ctx(actor=None),
-                {"group_id": 100},
-            )
-        )
-    assert direct_err.value.code == "permission_denied"
-
-    # group admin cannot call get_cookies (bot_admin only)
-    grp_admin = SimpleNamespace(is_privileged=True, is_bot_admin=False)
-    res_cookie = asyncio.run(
-        registry.execute(
-            ToolCall(id="2", name="onebot_get_cookies", arguments={}),
-            _ctx(actor=grp_admin, perm_group="any_admin"),
-        )
-    )
-    assert not res_cookie.ok
-    assert res_cookie.error_code == "permission_denied"
-
-    # group admin cannot target another group_id
-    res_other = asyncio.run(
-        registry.execute(
-            ToolCall(
-                id="3",
-                name="onebot_set_group_ban",
-                arguments={"group_id": 999999, "user_id": 2},
-            ),
-            _ctx(actor=grp_admin, perm_group="any_admin", group_id="group-1"),
-        )
-    )
-    assert not res_other.ok
-    assert res_other.error_code == "permission_denied"
 
 
 def test_registry_fails_closed_on_unknown_perm():

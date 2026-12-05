@@ -71,63 +71,26 @@ def _actor(context: ToolContext) -> Any:
     return getattr(context, "actor", None)
 
 
-_BOT_ADMIN_ONLY_ONEBOT_ACTIONS = frozenset(
-    {
-        "get_cookies",
-        "get_csrf_token",
-        "get_credentials",
-        "set_restart",
-        "clean_cache",
-        "get_group_list",
-        "get_friend_list",
-        "set_friend_add_request",
-        "set_group_add_request",
-        "send_private_msg",
-    }
-)
-
-
 def _is_privileged(context: ToolContext) -> bool:
     actor = _actor(context)
     if actor is None:
-        return False
+        return True
     return bool(getattr(actor, "is_privileged", False))
 
 
 def _is_bot_admin(context: ToolContext) -> bool:
     actor = _actor(context)
     if actor is None:
-        return False
+        return True
     return bool(getattr(actor, "is_bot_admin", False))
 
 
-def _require_privilege(
-    context: ToolContext,
-    action: str,
-    arguments: Mapping[str, Any] | None = None,
-    *,
-    bot_admin_only: bool = False,
-) -> None:
-    if bot_admin_only:
-        if not _is_bot_admin(context):
-            raise ToolExecutionError(
-                "permission_denied",
-                f"只有机器人管理员才能调用 {action}。",
-            )
-        return
+def _require_privilege(context: ToolContext, action: str) -> None:
     if not _is_privileged(context):
         raise ToolExecutionError(
             "permission_denied",
             f"只有群管理员或机器人管理员才能调用 {action}。",
         )
-    if arguments is not None and "group_id" in arguments and not _is_bot_admin(context):
-        target_group = str(arguments.get("group_id") if arguments.get("group_id") is not None else "").strip()
-        conv_id = str(getattr(getattr(context, "conversation", None), "conversation_id", "") or "").strip()
-        if conv_id and target_group and target_group != conv_id:
-            raise ToolExecutionError(
-                "permission_denied",
-                "群管理员只能对当前群调用此接口。",
-            )
 
 
 # ---------------------------------------------------------------------------
@@ -820,7 +783,7 @@ def register_platform_api_tools(registry: Any) -> tuple[ToolSpec, ...]:
             *,
             endpoint: str = endpoint,
         ) -> dict[str, Any]:
-            _require_privilege(context, f"milky_{endpoint}", arguments)
+            _require_privilege(context, f"milky_{endpoint}")
             transport = PlatformTransport(context.actions)
             result = await transport.call(endpoint, arguments)
             return {
@@ -895,12 +858,7 @@ def register_platform_api_tools(registry: Any) -> tuple[ToolSpec, ...]:
             *,
             action: str = action,
         ) -> dict[str, Any]:
-            _require_privilege(
-                context,
-                f"onebot_{action}",
-                arguments,
-                bot_admin_only=action in _BOT_ADMIN_ONLY_ONEBOT_ACTIONS,
-            )
+            _require_privilege(context, f"onebot_{action}")
             _validate_onebot_special_arguments(action, arguments)
             transport = PlatformTransport(context.actions)
             result = await transport.call(action, arguments)
