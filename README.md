@@ -9,7 +9,7 @@
 <img alt="GitHub Downloads (all assets, all releases)" src="https://img.shields.io/github/downloads/SRInternet-Studio/Jianer_QQ_bot/total?style=social&logo=github&label=%E4%B8%8B%E8%BD%BD%E9%87%8F">
 
 开源 · 模块化 · 多协议 —— 支持 Milky / OneBot 11 / 飞书的聊天机器人<br/>
-内置多模型 [AI Agent](plugins/JianerAI/README.md)、长期记忆、[舞萌 DX](plugins/MaimaiDX/README.md)、Wordle 与群管插件
+
 
 #### [加入官方QQ群](https://qm.qq.com/q/f3QGDkdp6M)｜[加入开发者社区](https://qm.qq.com/q/T1bKDlRCIW)
 
@@ -27,40 +27,30 @@
 
 > [!TIP]
 >
-> 在群聊中发送 `~帮助` 或 `@简儿 帮助` 可查看当前可用指令与插件帮助。
+> 在群聊中发送 `~帮助` 可查看当前可用指令与插件帮助。
 
 ### 核心与协议
 
-- [x] 基于 JianerCore（`jianer-bot >= 0.93.0`）重构运行时
-- [x] 支持 Milky、OneBot 11 与飞书长连接协议
-- [x] 支持目录插件与单文件插件，支持 `~重载插件`、`~启用插件`、`~禁用插件`
+- [x] 基于 JianerCore（`jianer-bot >= 0.93.0`）
+- [x] 支持 Milky、OneBot 11 与飞书协议
 
 ### AI 与 Agent（JianerAI）
 
 - [x] 支持 OpenAI（`Chat Completions` / `Responses`）与 Google Gemini 多模型对话及工具调用
-- [x] 群白名单与私聊独立持久上下文（Main / System Context），自动缓冲合并短消息（Collector）
+- [x] 群白名单与私聊独立持久上下文，自动缓冲合并短消息
 - [x] 全局人设切换、EdgeTTS 语音回复、回复后缀与可选内容审核
-- [x] 长期记忆（SQLite + FAISS + 图谱检索 + 可选 Web 控制台）
-- [x] 内置联网搜索、以图搜文、和风天气、GitHub 仓库读取、信息卡制图、受控浏览器、Sub-Agent、Agent Skills 与 MCP 扩展
+- [x] 长期记忆（SQLite + FAISS + 图谱检索）
+- [x] 内置联网搜索、以图搜文、和风天气、GitHub 仓库读取、信息卡制图、浏览器、Sub-Agent、Agent Skills 与 MCP 扩展
 
-### 娱乐插件
 
-- [x] 舞萌 DX 查分与出图（`MaimaiDX`）
-- [x] Wordle 猜词游戏（`Wordle`）
-- [x] ACG / Pixiv 生图（`GenerateFromACG` / `GenerateFromPixiv`）
-- [x] 高级名人名言（`AdvancedQuote`）
-- [x] QQ 账号 / 群资料查询（`CheckAccount` / `CheckGroup`）
-- [x] 名片点赞（`LikePlugin`）
-- [x] 戳一戳、夸赞与表情复述（`InteractionEvents`）
 
 ### 群管与运维
 
-- [x] 撤回、禁言、踢人、退群与群头衔管理（`Admin`）
-- [x] 三级权限体系（`ROOT_User` / `Super_User` / `Manage_User`）
-- [x] 飞书账号与 QQ 身份绑定（`FeishuBinding`）
-- [x] 图文群发与定时群发（`Broadcast`）
-- [x] 入群欢迎与加群关键词自动审批（`InteractionEvents`）
-- [x] 服务器命令执行（`RunCommand`）与运行状态感知（`HelpInfo`）
+- [x] 撤回、禁言、踢人、退群与群头衔管理
+- [x] 飞书账号与 QQ 身份绑定
+- [x] 图文群发与定时群发
+- [x] 入群欢迎与加群关键词自动审批
+- [x] 服务器命令执行与运行状态感知
 
 ## 部署与快速开始
 
@@ -70,13 +60,17 @@
 >
 > 官方简儿机器人账号为 `2399451783`。
 
-需要 **Python 3.11 / 3.12**（推荐使用 [`uv`](https://docs.astral.sh/uv/) 管理依赖，锁文件固定在 `pyproject.toml` 与 `uv.lock` 中）：
+> [!CAUTION]
+>
+> 本项目不提供**任何**接入国内知名图标是动物的即时通讯软件的任何方式，请自行寻找接入方式。
+
+需要 **Python 3.11 / 3.12**（推荐使用 [`uv`](https://docs.astral.sh/uv/) 管理依赖，我爱uv，uv爱我，我说uv才是世界上管理python依赖最好的工具，当然你要用pip我也管不了）：
 
 1. 复制示例配置文件并按需填写：
-   - `config.example.json` → `config.json`（协议连接、管理员 `ROOT_User`、Bot 名称等）
-   - `.env.example` → `.env`（可选：联网搜索、和风天气、舞萌 DX 查分器等密钥）
-   - `aiconfig/example.ai.json` → `aiconfig/<模型名>.ai.json`（AI 模型配置）
-   - `aiconfig/embedding.json.example` → `aiconfig/embedding.json`（启用长期记忆时必填）
+   - `config.example.json` → `config.json`
+   - `.env.example` → `.env`
+   - `aiconfig/example.ai.json` → `aiconfig/<模型名>.ai.json`
+   - `aiconfig/embedding.json.example` → `aiconfig/embedding.json`
 
 2. 同步依赖并启动：
 
@@ -85,22 +79,12 @@ uv sync --frozen --no-dev
 uv run --frozen --no-dev python main.py
 ```
 
-如需使用 Docker Compose，可直接在配置完成后执行 `docker compose up -d --build`。更新依赖时先修改 `pyproject.toml`，再执行 `uv lock` 并提交锁文件。
-
-### 文档导航
-
-- [原生 Python 部署教程](DEPLOYMENT.md)
-- [JianerAI 插件说明](plugins/JianerAI/README.md)
-- [Jianer Memory 长期记忆说明](plugins/JianerAI/memorix/README.md)
-- [MaimaiDX 舞萌插件说明](plugins/MaimaiDX/README.md)
-- [新式插件开发说明](Variables.md)
-- [更新日志](CHANGELOG.md)
 
 ## 问题反馈及建议
 
 反馈 Bug 或提交功能建议请前往 [**Issues**](https://github.com/SRInternet-Studio/Jianer_QQ_bot/issues/new)，也可发邮件至 `admin@sr-studio.cn`。
 
-反馈问题时请尽量附上**截图以及协议端（如 NapCat / Milky）和简儿终端日志**，方便排查。
+反馈问题时请尽量附上**截图以及协议端和简儿终端日志**，方便排查。
 
 ## 支持我们
 
